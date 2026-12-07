@@ -72,7 +72,24 @@ enum class TransitSite(val label: String, val domain: String, val diaInfo: Strin
 }
 
 /** いま向かっている先（駅に近づいてから数時間だけ覚えておき、乗換駅でも同じゴールで案内する）。 */
-data class Trip(val goal: String, val until: Long, val from: String = "")
+data class Trip(val goal: String, val until: Long, val from: String = "", val route: String = "") {
+    /**
+     * 調べたルートで、[station] 駅で列車を乗り換えるか。ルートがまだ無い（調べていない・失敗した）ときは null。
+     * 直通運転などで乗り換えずに通り過ぎる乗換駅では false になり、そこでは案内しない。
+     */
+    fun changesAt(station: String): Boolean? = changesAt(route, station)
+
+    companion object {
+        fun changesAt(route: String, station: String): Boolean? {
+            val lines = route.lines().map { it.trim() }
+            // 案内の形（「乗換：」「到着：」の行）になっていなければ判断しない
+            if (lines.none { it.startsWith("乗換") } || lines.none { it.startsWith("到着") }) return null
+            val name = station.trim().removeSuffix("駅")
+            val at = Regex("(^|[\\s：:、・→（(])" + Regex.escape(name) + "駅")
+            return lines.filter { it.startsWith("乗換") }.any { at.containsMatchIn(it) }
+        }
+    }
+}
 
 class CommuteStore(context: Context) {
     private val prefs = context.getSharedPreferences("commute", Context.MODE_PRIVATE)
@@ -117,12 +134,14 @@ class CommuteStore(context: Context) {
         get() {
             val g = prefs.getString("trip_goal", null) ?: return null
             val until = prefs.getLong("trip_until", 0)
-            return if (System.currentTimeMillis() < until) Trip(g, until, prefs.getString("trip_from", "").orEmpty()) else null
+            return if (System.currentTimeMillis() < until) {
+                Trip(g, until, prefs.getString("trip_from", "").orEmpty(), prefs.getString("trip_route", "").orEmpty())
+            } else null
         }
         set(t) {
             prefs.edit().apply {
-                if (t == null) remove("trip_goal").remove("trip_until").remove("trip_from")
-                else putString("trip_goal", t.goal).putLong("trip_until", t.until).putString("trip_from", t.from)
+                if (t == null) remove("trip_goal").remove("trip_until").remove("trip_from").remove("trip_route")
+                else putString("trip_goal", t.goal).putLong("trip_until", t.until).putString("trip_from", t.from).putString("trip_route", t.route)
             }.apply()
         }
 

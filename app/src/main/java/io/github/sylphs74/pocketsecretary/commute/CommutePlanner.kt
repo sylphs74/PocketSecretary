@@ -66,7 +66,11 @@ class CommutePlanner(private val context: Context) {
                 }
                 plan(station.name, goal, ask = true)
             }
-            trip != null -> plan(station.name, trip.goal, ask = false)
+            trip != null -> {
+                // 調べたルートでこの駅では乗り換えない（直通運転などで通り過ぎるだけ）なら、何も出さない
+                if (trip.changesAt(station.name) == false) return
+                plan(station.name, trip.goal, ask = false)
+            }
         }
     }
 
@@ -81,10 +85,13 @@ class CommutePlanner(private val context: Context) {
     suspend fun plan(from: String, goal: String, ask: Boolean): String = lock.withLock {
         store.trip = Trip(goal, System.currentTimeMillis() + 3 * 3_600_000L, from)
         notify(from, goal, "ルートを調べています…", ask)
-        val text = runCatching { research(from, goal) }.getOrElse { e ->
+        var ok = false
+        val text = runCatching { research(from, goal).also { ok = true } }.getOrElse { e ->
             if (e is kotlinx.coroutines.CancellationException) throw e
             "ルートを調べられませんでした: ${e.message}"
         }
+        // 調べたルートを覚えておき、乗換駅に近づいたときに、そこで乗り換えるかを見分ける
+        if (ok) store.trip?.takeIf { it.goal == goal }?.let { store.trip = it.copy(route = text) }
         notify(from, goal, text, ask)
         withContext(Dispatchers.Main) { app.container.assistant.postScheduleResult("通勤ルート（$from → $goal）", text) }
         text
@@ -129,6 +136,7 @@ class CommutePlanner(private val context: Context) {
             appendLine("答えは次の形だけで書く（前置きは不要。時刻は 24 時間制 H:MM）:")
             appendLine("発車：H:MM ○○線（種別・行き先）")
             appendLine("乗換：○○駅 H:MM 着 → H:MM 発 ○○線（乗換が無ければ「乗換：なし」。複数なら 1 回ごとに 1 行）")
+            appendLine("乗換には、列車を降りて乗り換える駅だけを書く。直通運転などで同じ列車のまま通り過ぎる駅（ふだん使う乗換駅でも）は書かない。")
             appendLine("到着：${goal}駅 H:MM 着")
             appendLine("運行情報：（使う路線に遅延・運休があれば路線名と内容。無ければ「平常どおり」）")
             appendLine("ひとこと：（キャラクターの口調で 1 文）")
