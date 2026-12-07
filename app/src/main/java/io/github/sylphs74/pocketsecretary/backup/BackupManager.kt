@@ -423,7 +423,7 @@ class BackupManager(private val context: Context, private val c: AppContainer) {
         }
     }
 
-    private fun allowedExt(name: String) = name.substringAfterLast('.', "").lowercase() in setOf("json", "png", "webp", "jpg", "jpeg", "anim", "ttf", "otf", "ttc")
+    private fun allowedExt(name: String) = name.substringAfterLast('.', "").lowercase() in setOf("json", "png", "webp", "jpg", "jpeg", "anim", "ttf", "otf", "ttc", "txt")
 
     private fun ZipOutputStream.put(name: String, bytes: ByteArray) {
         putNextEntry(ZipEntry(name))

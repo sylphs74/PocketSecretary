@@ -92,7 +92,7 @@ private fun Thumb(bmp: Bitmap?, modifier: Modifier, empty: String = "なし") {
 }
 
 @Composable
-fun MascotListScreen(vm: SettingsViewModel, onEdit: (String) -> Unit, onBack: () -> Unit) {
+fun MascotListScreen(vm: SettingsViewModel, onEdit: (String) -> Unit, onStore: () -> Unit, onBack: () -> Unit) {
     val s = vm.settings.collectAsStateWithLifecycle().value ?: return
     val mascots by vm.c.mascots.mascots.collectAsStateWithLifecycle()
     val msg by vm.message.collectAsStateWithLifecycle()
@@ -102,10 +102,20 @@ fun MascotListScreen(vm: SettingsViewModel, onEdit: (String) -> Unit, onBack: ()
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         uri?.let { vm.createMascot(it, onEdit) }
     }
+    // 3D モデル（VRM・GLB）から作る
+    val modelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let { vm.createMascotFromModel(it, onEdit) }
+    }
+    val modelBusy by vm.modelImporting.collectAsStateWithLifecycle()
     val activeId = s.activeMascotId.ifBlank { mascots.firstOrNull()?.id.orEmpty() }
 
     Scaffold(
-        topBar = { BackTopBar("ポケットセクレタリー", onBack) },
+        topBar = {
+            BackTopBar("ポケットセクレタリー", onBack) {
+                TextButton(onClick = { modelPicker.launch(arrayOf("*/*")) }, enabled = !modelBusy) { Text("3D") }
+                TextButton(onClick = onStore) { Text("ストア") }
+            }
+        },
         snackbarHost = { SnackbarHost(snackbar) },
         floatingActionButton = {
             ExtendedFloatingActionButton(
@@ -116,10 +126,18 @@ fun MascotListScreen(vm: SettingsViewModel, onEdit: (String) -> Unit, onBack: ()
         },
     ) { pad ->
         LazyColumn(Modifier.fillMaxSize().padding(pad)) {
+            if (modelBusy) {
+                item {
+                    Column(Modifier.padding(16.dp)) {
+                        Text("3D モデルを描いています…", style = MaterialTheme.typography.bodyMedium)
+                        androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 4.dp))
+                    }
+                }
+            }
             if (mascots.isEmpty()) {
                 item {
                     Text(
-                        "好きなキャラクターの画像（上半身だけ・顔だけでも OK）を選ぶと、AI が全身のポケットセクレタリーと「寝る・スマホを見る・仕事」のポーズを作ります。",
+                        "好きなキャラクターの画像（上半身だけ・顔だけでも OK）を選ぶと、AI が全身のポケットセクレタリーと「寝る・スマホを見る・仕事」のポーズを作ります。手元に画像が無ければ、右上の「ストア」で自由に使える画像を探せます。VRM・GLB の 3D モデルからも作れます（右上の「3D」）。",
                         Modifier.padding(16.dp),
                         style = MaterialTheme.typography.bodyMedium,
                     )
@@ -215,6 +233,14 @@ fun MascotEditorScreen(vm: SettingsViewModel, id: String, onBack: () -> Unit, on
                     }
                     if (!m.baseFile.isFile) {
                         Text("（元画像）", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (m.creditFile.isFile) {
+                        Text(
+                            "出典：" + runCatching { m.creditFile.readText() }.getOrDefault(""),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        )
                     }
                     if (m.baseAnimFile.isFile) {
                         Text("動く画像（GIF・WebP）：待機中はこの動きのまま表示します", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)

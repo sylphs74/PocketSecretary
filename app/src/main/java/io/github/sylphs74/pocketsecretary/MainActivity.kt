@@ -61,7 +61,10 @@ class MainActivity : ComponentActivity() {
                 val back: () -> Unit = { nav.popBackStack() }
                 NavHost(nav, startDestination = "home") {
                     composable("home") { HomeScreen(vm, onNavigate = { nav.navigate(it) }) }
-                    composable("mascots") { MascotListScreen(vm, onEdit = { id -> nav.navigate("mascot/$id") }, onBack = back) }
+                    composable("mascots") { MascotListScreen(vm, onEdit = { id -> nav.navigate("mascot/$id") }, onStore = { nav.navigate("store") }, onBack = back) }
+                    composable("store") {
+                        io.github.sylphs74.pocketsecretary.ui.CharacterStoreScreen(vm, onCreated = { id -> nav.popBackStack(); nav.navigate("mascot/$id") }, onBack = back)
+                    }
                     composable("mascot/{id}") { entry ->
                         MascotEditorScreen(vm, entry.arguments?.getString("id").orEmpty(), onBack = back, onConnectors = { nav.navigate("ai-connectors") })
                     }

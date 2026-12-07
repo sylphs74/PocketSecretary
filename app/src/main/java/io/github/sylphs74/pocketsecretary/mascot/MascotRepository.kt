@@ -74,6 +74,9 @@ data class Mascot(
     val baseFile: File get() = File(dir, "base.png")
     fun poseFile(p: Pose): File = File(dir, "${p.key}.png")
 
+    /** 元画像の出典（キャラクターストアから取り込んだときだけ）。 */
+    val creditFile: File get() = File(dir, "credit.txt")
+
     /** 元画像が動く画像（GIF・アニメーション WebP）だったときの元のデータ。 */
     val sourceAnimFile: File get() = File(dir, "source.anim")
 
@@ -159,7 +162,7 @@ class MascotRepository(private val context: Context) {
     }
 
     /** 端末の画像から新しいポケットセクレタリーを作る（元画像は長辺 1536px に縮小して保存）。 */
-    suspend fun create(name: String, source: Uri): Mascot = withContext(Dispatchers.IO) {
+    suspend fun create(name: String, source: Uri, credit: String? = null): Mascot = withContext(Dispatchers.IO) {
         val bmp = Imaging.decodeUri(context, source, 1536) ?: throw IOException("画像を読み込めませんでした")
         val id = UUID.randomUUID().toString().take(12)
         val dir = File(root, id).apply { mkdirs() }
@@ -169,6 +172,7 @@ class MascotRepository(private val context: Context) {
         )
         Imaging.savePng(bmp, m.sourceFile)
         Imaging.saveAnimationIfAny(context, source, m.sourceAnimFile)
+        if (!credit.isNullOrBlank()) m.creditFile.writeText(credit)
         writeMeta(m)
         refresh()
         get(id) ?: m
@@ -180,6 +184,8 @@ class MascotRepository(private val context: Context) {
         val bmp = Imaging.decodeUri(context, source, 1536) ?: throw IOException("画像を読み込めませんでした")
         Imaging.savePng(bmp, m.sourceFile)
         Imaging.saveAnimationIfAny(context, source, m.sourceAnimFile)
+        // 出典は取り込んだ画像のものなので、ほかの画像に替えたら消す（ストアから替えたときは呼び出し側で書き直す）
+        m.creditFile.delete()
         writeMeta(m.copy(version = System.currentTimeMillis()))
         evict(m)
         refresh()

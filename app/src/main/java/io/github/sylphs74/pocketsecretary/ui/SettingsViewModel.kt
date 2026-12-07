@@ -89,6 +89,78 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---- ポケットセクレタリー ----
+    // ---- キャラクターストア（Openverse の CC0・パブリックドメインの画像） ----
+    val storeResults = MutableStateFlow<List<io.github.sylphs74.pocketsecretary.store.StoreItem>>(emptyList())
+    val storeLoading = MutableStateFlow(false)
+    val storeImporting = MutableStateFlow<String?>(null)
+    private var storeJob: kotlinx.coroutines.Job? = null
+
+    fun searchStore(query: String) {
+        storeJob?.cancel()
+        storeJob = viewModelScope.launch {
+            storeLoading.value = true
+            runCatching { c.store.search(query) }
+                .onSuccess { storeResults.value = it; if (it.isEmpty()) message.value = "見つかりませんでした" }
+                .onFailure { if (it !is CancellationException) message.value = "検索に失敗: ${it.message}" }
+            storeLoading.value = false
+        }
+    }
+
+    /** ストアの画像から新しいポケットセクレタリーを作る（出典を残す）。 */
+    fun importFromStore(item: io.github.sylphs74.pocketsecretary.store.StoreItem, onCreated: (String) -> Unit) {
+        if (storeImporting.value != null) return
+        viewModelScope.launch {
+            storeImporting.value = item.id
+            runCatching {
+                val uri = c.store.download(item)
+                c.mascots.create("Secretary", uri, credit = item.credit)
+            }.onSuccess { m ->
+                if (settings.value?.activeMascotId.isNullOrBlank()) update { it.copy(activeMascotId = m.id) }
+                onCreated(m.id)
+            }.onFailure { if (it !is CancellationException) message.value = "取り込めませんでした: ${it.message}" }
+            storeImporting.value = null
+        }
+    }
+
+    /** 3D モデル（VRM・GLB）を描いているところ。 */
+    val modelImporting = MutableStateFlow(false)
+
+    /** 3D モデル（VRM・GLB）から作る：正面の全身の画像を描き、それを元画像・全身画像にする（ほかのポーズは AI で作る）。 */
+    fun createMascotFromModel(uri: Uri, onCreated: (String) -> Unit) {
+        if (modelImporting.value) return
+        viewModelScope.launch {
+            modelImporting.value = true
+            runCatching {
+                val app = getApplication<Application>()
+                val bytes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    app.contentResolver.openInputStream(uri)?.use { input ->
+                        val out = java.io.ByteArrayOutputStream()
+                        val buf = ByteArray(1 shl 16)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            out.write(buf, 0, n)
+                            if (out.size() > 200 * 1024 * 1024) throw java.io.IOException("ファイルが大きすぎます（200MB まで）")
+                        }
+                        out.toByteArray()
+                    } ?: throw java.io.IOException("ファイルを開けませんでした")
+                }
+                val bmp = io.github.sylphs74.pocketsecretary.mascot.ModelRenderer.render(bytes)
+                val png = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    java.io.File(app.cacheDir, "model-render.png").also { f -> f.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) } }
+                }
+                val m = c.mascots.create("Secretary", Uri.fromFile(png))
+                // 描いた画像は背景が透明な全身の画像なので、そのまま全身画像にする
+                c.generator.useSourceAsBase(m.id)
+                m
+            }.onSuccess { m ->
+                if (settings.value?.activeMascotId.isNullOrBlank()) update { it.copy(activeMascotId = m.id) }
+                onCreated(m.id)
+            }.onFailure { if (it !is CancellationException) message.value = "3D モデルから作れませんでした: ${it.message}" }
+            modelImporting.value = false
+        }
+    }
+
     fun createMascot(uri: Uri, onCreated: (String) -> Unit) {
         viewModelScope.launch {
             runCatching { c.mascots.create("Secretary", uri) }

@@ -40,6 +40,7 @@ class AppContainer(app: Application) {
     val fonts = FontRepository(app)
     val vsThemes = VsThemeRepository(app)
     val openVsx = OpenVsxClient()
+    val store = io.github.sylphs74.pocketsecretary.store.CharacterStore(app)
     val mascots = MascotRepository(app)
     val generator = MascotGenerator(mascots, settings, scope)
     val speech = SpeechOutput(app)

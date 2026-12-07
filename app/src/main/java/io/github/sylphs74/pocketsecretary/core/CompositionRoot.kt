@@ -30,6 +30,7 @@ import io.github.sylphs74.pocketsecretary.mascot.Mascot
  * 接続アダプターは AI 接続コネクターの定義（宣言型の JSON）から作る。外部の実行コードは読み込まない。画面（ユーザー IF）はアダプターを直接作らない。
  */
 class CompositionRoot(context: Context, val connectors: AiConnectorRegistry) {
+    private val context: Context = context.applicationContext
     val refs: ConversationRefs = PrefsConversationRefs(context)
 
     /** キャラクター専用の API キー（未設定なら全体の設定のキー）。端末の鍵で暗号化して保存する。keyId はコネクターの keyId。 */
@@ -112,11 +113,14 @@ class CompositionRoot(context: Context, val connectors: AiConnectorRegistry) {
             AiProtocol.GEMINI_GENERATE -> LocalHistoryAdapter(ref, GeminiClient(key, model, base, headers, def.name), def.vision, def.webSearch)
             AiProtocol.PERPLEXITY_AGENT -> LocalHistoryAdapter(ref, PerplexityAgentClient(key, model, base, headers, def.name), def.vision, def.webSearch)
             AiProtocol.TEMPLATE -> LocalHistoryAdapter(ref, TemplateClient(def, key, model, base), def.vision, def.webSearch)
+            // 端末内 LLM：画像・Web 検索は使えない
+            AiProtocol.LITERT_LM -> LocalHistoryAdapter(ref, io.github.sylphs74.pocketsecretary.llm.LiteRtClient(context, model, def.name))
         }
     }
 
     /** モデルの一覧（API から取れるコネクターだけ）。 */
     suspend fun listModels(def: AiConnector, s: AppSettings, m: Mascot? = null): List<String> {
+        if (def.protocol == AiProtocol.LITERT_LM) return io.github.sylphs74.pocketsecretary.llm.LocalModels.list(context)
         if (!def.listModels) return def.modelSuggestions
         val key = keyOf(m, def, s)
         val base = baseUrl(def, s)
@@ -127,6 +131,7 @@ class CompositionRoot(context: Context, val connectors: AiConnectorRegistry) {
             AiProtocol.GEMINI_GENERATE -> GeminiClient(key, "", base, headers, def.name)
             AiProtocol.PERPLEXITY_AGENT -> PerplexityAgentClient(key, "", base, headers, def.name)
             AiProtocol.TEMPLATE -> return def.modelSuggestions
+            AiProtocol.LITERT_LM -> return io.github.sylphs74.pocketsecretary.llm.LocalModels.list(context)
         }
         return (def.modelSuggestions + client.listModels()).distinct()
     }

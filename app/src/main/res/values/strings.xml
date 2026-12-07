@@ -5,5 +5,5 @@
     <string name="notify_listener_label">PocketSecretary（通知をポケットセクレタリーが報告）</string>
     <string name="widget_description">ポケットセクレタリーの今の様子を表示します。タップで話しかけます。</string>
     <string name="input_locator_label">PocketSecretary（入力欄の上に立つ）</string>
-    <string name="input_locator_description">キーボードが出ているとき、ポケットセクレタリーが入力欄の上にぴったり立てるよう、入力中の欄の位置（画面上の座標）だけを調べます。入力した文字や画面の内容は読み取らず、保存・送信もしません。操作の代行もしません。</string>
+    <string name="input_locator_description">ポケットセクレタリーが入力欄の上にぴったり立ったり、分割画面・ポップアップ表示のウィンドウの上に乗ったりできるよう、入力中の欄とほかのアプリのウィンドウの位置（画面上の座標）だけを調べます。入力した文字や画面の内容は読み取らず、保存・送信もしません。操作の代行もしません。</string>
 </resources>

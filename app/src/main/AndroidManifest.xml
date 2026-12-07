@@ -62,6 +62,10 @@
         android:theme="@style/Theme.PocketSecretary"
         android:usesCleartextTraffic="true">
 
+        <!-- 端末内 LLM を GPU で動かすときに使う（無い端末では CPU で動かす） -->
+        <uses-native-library android:name="libvndksupport.so" android:required="false" />
+        <uses-native-library android:name="libOpenCL.so" android:required="false" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"

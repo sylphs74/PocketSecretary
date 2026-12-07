@@ -1,0 +1,13 @@
+{
+  "spec": "pocketsecretary.ai-connector/1",
+  "id": "local",
+  "version": 1,
+  "name": "端末内 LLM",
+  "description": "スマホの中で動く AI（LiteRT-LM）。通信しないので、オフラインでも使え、会話が外に出ません。モデル（.litertlm）を取り込んで選びます。画像を読む・Web で調べることはできません",
+  "protocol": "litert-lm",
+  "auth": { "type": "none" },
+  "keyId": "LOCAL",
+  "refKey": "LOCAL",
+  "models": { "default": "", "list": true },
+  "capabilities": []
+}

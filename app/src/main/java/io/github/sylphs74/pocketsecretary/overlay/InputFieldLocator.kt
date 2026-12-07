@@ -8,11 +8,16 @@ import android.graphics.Rect
 import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
+
+/** ほかのアプリのウィンドウ（id はウィンドウが開いている間変わらない）。 */
+data class AppWindow(val id: Int, val bounds: Rect)
 
 /**
- * ユーザー補助（任意）：キーボードが出ているとき、いま文字を入力している欄の「位置」だけを調べ、
- * ポケットセクレタリーが入力フォームの上端に立てるようにする。
- * - 読むのは入力欄とそのまわりの枠の座標だけ。入力中の文字・画面の内容は読まない・保存しない・送らない。
+ * ユーザー補助（任意）：次の 2 つの「位置」だけを調べる。
+ * - キーボードが出ているとき、いま文字を入力している欄の位置（ポケットセクレタリーが入力フォームの上端に立つため）
+ * - 分割画面・ポップアップ表示のアプリのウィンドウの位置（その上端に乗る・ウィンドウと一緒に動くため）
+ * - 読むのは入力欄とそのまわりの枠・ウィンドウの座標だけ。入力中の文字・画面の内容は読まない・保存しない・送らない。
  * - 操作（タップ・入力の代行など）はしない。
  * - OFF のときは、キーボードの上端からの決まった高さに立つ（これまでどおり）。
  */
@@ -25,7 +30,27 @@ class InputFieldLocator : AccessibilityService() {
     // 入力欄にフォーカスが来た・文字が変わった（複数行になって入力フォームが高くなるかもしれない）ときに、
     // 位置を測り直す合図だけを送る。出来事の中身（文字）は読まない
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        onChange?.invoke()
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) onWindowsChanged?.invoke() else onChange?.invoke()
+    }
+
+    /** 分割画面・ポップアップ表示など、画面いっぱいではないほかのアプリのウィンドウ（id と画面上の範囲）。 */
+    private fun appWindows(): List<AppWindow> {
+        val dm = resources.displayMetrics
+        val sw = dm.widthPixels
+        val sh = dm.heightPixels
+        val out = ArrayList<AppWindow>()
+        for (w in runCatching { windows }.getOrNull().orEmpty()) {
+            if (w.type != AccessibilityWindowInfo.TYPE_APPLICATION || w.isInPictureInPictureMode) continue
+            val r = Rect().also { w.getBoundsInScreen(it) }
+            if (r.isEmpty) continue
+            // 画面いっぱいのウィンドウは縁にならない（上端はステータスバーの線と同じ）
+            if (r.width() >= sw * 0.97f && r.height() >= sh * 0.85f) continue
+            // 自分の画面（会話パネルなど）は除く
+            val pkg = runCatching { w.root?.packageName?.toString() }.getOrNull()
+            if (pkg == packageName) continue
+            out += AppWindow(w.id, Rect(r))
+        }
+        return out
     }
 
     override fun onInterrupt() = Unit
@@ -89,6 +114,13 @@ class InputFieldLocator : AccessibilityService() {
 
         @Volatile
         private var instance: InputFieldLocator? = null
+
+        /** ほかのアプリのウィンドウが開いた・閉じた・動いたときの合図。 */
+        @Volatile
+        var onWindowsChanged: (() -> Unit)? = null
+
+        /** 画面いっぱいではないほかのアプリのウィンドウ（OFF のときは空）。 */
+        fun appWindows(): List<AppWindow> = runCatching { instance?.appWindows() }.getOrNull().orEmpty()
 
         /** 入力欄の位置が変わったかもしれないときの合図（ポケットセクレタリーの常駐サービスが受け取る）。 */
         @Volatile

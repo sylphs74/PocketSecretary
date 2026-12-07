@@ -106,7 +106,7 @@ class AiConnectorRegistry(private val context: Context) {
 
     companion object {
         const val ASSET_DIR = "ai-connectors"
-        private val ORDER = listOf("openai", "claude", "gemini", "perplexity", "compat")
+        private val ORDER = listOf("openai", "claude", "gemini", "perplexity", "compat", "local")
 
         /** 以前の版の接続先（種類の名前）→ コネクターの id。 */
         val LEGACY = mapOf(

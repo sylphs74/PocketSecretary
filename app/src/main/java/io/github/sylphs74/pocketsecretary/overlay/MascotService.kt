@@ -143,7 +143,12 @@ class MascotService : LifecycleService() {
     private var lastBattery = -1
 
     // 画面の線（ステータスバーの下・ナビゲーションバーの上・左右の端）のどこに乗っているか
-    private enum class Perch { BOTTOM, TOP, LEFT, RIGHT }
+    /** 乗っている所。LEDGE：分割画面・ポップアップ表示のほかのアプリのウィンドウの上端（ユーザー補助が ON のときだけ）。 */
+    private enum class Perch { BOTTOM, TOP, LEFT, RIGHT, LEDGE }
+
+    /** 乗っているウィンドウ（LEDGE のとき）。id と、最後に見た範囲。 */
+    private var ledgeId = -1
+    private var ledge: android.graphics.Rect? = null
     private var perch = Perch.BOTTOM
     private var dragging = false
 
@@ -208,6 +213,8 @@ class MascotService : LifecycleService() {
         ContextCompat.registerReceiver(this, screenReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         ContextCompat.registerReceiver(this, batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED)
         perch = runCatching { Perch.valueOf(prefs.getString("perch", Perch.BOTTOM.name)!!) }.getOrDefault(Perch.BOTTOM)
+        // 乗っていたウィンドウは、作り直したあとでは分からないので下に立つ
+        if (perch == Perch.LEDGE) perch = Perch.BOTTOM
 
         lifecycleScope.launch {
             c.settings.settings.collect { s ->
@@ -243,6 +250,7 @@ class MascotService : LifecycleService() {
             }
         }
         watchForegroundWhileOnTop()
+        watchLedge()
         lifecycleScope.launch {
             // 省電力：画面 ON の間だけ 5 秒ごと（ホーム画面だけ表示するときは 3 秒）に状態を見る。
             // 画面 OFF の間は何も見えないので、画面 ON などのできごとが届くまで止まって待つ。
@@ -302,6 +310,73 @@ class MascotService : LifecycleService() {
                 }
             }
         }
+    }
+
+    /**
+     * ウィンドウの上端に乗っている間は、そのウィンドウを追いかける：動けば一緒に動き、閉じた・画面いっぱいになったら落ちる。
+     * ウィンドウが変わった合図（ユーザー補助）で見直し、合図が来ない場合に備えて 0.4 秒ごとにも見る。
+     */
+    private fun watchLedge() {
+        val poke = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+        InputFieldLocator.onWindowsChanged = { poke.trySend(Unit) }
+        lifecycleScope.launch {
+            while (true) {
+                if (perch != Perch.LEDGE) {
+                    withTimeoutOrNull(2_000) { poke.receive() }
+                    continue
+                }
+                withTimeoutOrNull(400) { poke.receive() }
+                followLedge()
+            }
+        }
+    }
+
+    private fun followLedge() {
+        val p = mascotParams ?: return
+        val v = mascotView ?: return
+        if (perch != Perch.LEDGE || dragging || settling || moveAnim?.isRunning == true || v.visibility != View.VISIBLE) return
+        val now = InputFieldLocator.appWindows().firstOrNull { it.id == ledgeId }?.bounds
+        val (topLine, bottomLine) = lines()
+        if (now == null || !ledgeUsable(now, topLine, bottomLine)) {
+            // 足場のウィンドウが閉じた・画面いっぱいになった → 落ちる
+            perch = Perch.BOTTOM
+            ledgeId = -1
+            ledge = null
+            prefs.edit().putString("perch", perch.name).apply()
+            settling = true
+            react(Trigger.FELL_OFF)
+            placeOnLine(p, animate = true)
+            return
+        }
+        val before = ledge
+        ledge = now
+        if (before == null || before == now) return
+        // ウィンドウと一緒に動く（横はウィンドウの中での位置を保つ）
+        val content = v.contentRect(p.width, p.height)
+        val minX = (now.left - content.left).toInt()
+        val maxX = (now.right - content.right).toInt().coerceAtLeast(minX)
+        p.x = (p.x + (now.left - before.left)).coerceIn(minX, maxX)
+        p.y = now.top - p.height
+        runCatching { wm.updateViewLayout(v, p) }
+        moveBubble()
+        prefs.edit().putInt("x", p.x).putInt("y", p.y).apply()
+    }
+
+    /** そのウィンドウの上端に乗れるか（上端がステータスバーのすぐ下や、下の線のすぐ上でない）。 */
+    private fun ledgeUsable(r: android.graphics.Rect, topLine: Int, bottomLine: Int): Boolean =
+        r.top > topLine + dp(48) && r.top < bottomLine - dp(80) && r.width() > dp(80)
+
+    /** 離した場所の真下にある、乗れるウィンドウの上端（いちばん近いもの）。 */
+    private fun ledgeBelow(p: WindowManager.LayoutParams): AppWindow? {
+        if (!InputFieldLocator.running) return null
+        val v = mascotView ?: return null
+        val (topLine, bottomLine) = lines()
+        val content = v.contentRect(p.width, p.height)
+        val cx = p.x + (content.left + content.right) / 2f
+        val feet = p.y + content.bottom
+        return InputFieldLocator.appWindows()
+            .filter { ledgeUsable(it.bounds, topLine, bottomLine) && cx >= it.bounds.left && cx <= it.bounds.right && it.bounds.top >= feet - dp(48) }
+            .minByOrNull { it.bounds.top }
     }
 
     private suspend fun refresh() {
@@ -643,9 +718,20 @@ class MascotService : LifecycleService() {
      * - 12dp 以内の差は無視する
      */
     private fun requestImeLine(target: Int) {
-        // キーボードを開いたときは、予測候補の列が出てフォームが上がる分（CANDIDATES_DP）を最初から見込んで少し上に立つ。
-        // そのあとフォームが上がってきても、その高さまでは動かずに済む
-        val next = if (target > 0 && imeTop <= 0) (target - dp(CANDIDATES_DP)).toInt() else target
+        // キーボードを開いたときは、予測候補の列が出てフォームが上がる分を最初から見込んで少し上に立つ。
+        // そのあとフォームが上がってきても、その高さまでは動かずに済む。見込む高さはキーボード（IME）ごとに覚える
+        val opening = target > 0 && imeTop <= 0
+        if (opening) {
+            imeId = currentIme()
+            imeOpenTarget = target
+            imeFirstRise = 0
+        } else if (target > 0 && imeFirstRise == 0 && imeOpenTarget - target > dp(12)) {
+            // 開いてから最初にフォームが上がった分（候補の列が出た分）
+            imeFirstRise = imeOpenTarget - target
+        } else if (target <= 0 && imeTop > 0) {
+            learnCandidates()
+        }
+        val next = if (opening) (target - dp(candidateAllowance(imeId).toInt())).toInt() else target
         if (next <= 0 || imeTop <= 0) {
             imeDebounce?.cancel()
             pendingImeLine = 0
@@ -682,6 +768,40 @@ class MascotService : LifecycleService() {
         }
     }
 
+    // ---- 予測候補の列の高さの見込み（キーボードごとに覚える） ----
+    private var imeId = ""
+    private var imeOpenTarget = 0
+    private var imeFirstRise = 0
+
+    private fun currentIme(): String =
+        runCatching { Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD) }.getOrNull().orEmpty()
+
+    /** 見込む高さ（dp）。初めてのキーボードは CANDIDATES_DP。 */
+    private fun candidateAllowance(ime: String): Float =
+        if (ime.isBlank()) CANDIDATES_DP.toFloat() else prefs.getFloat("ime_allow_$ime", CANDIDATES_DP.toFloat())
+
+    /**
+     * キーボードを閉じたときに、今回の様子から見込みを直す。
+     * - 候補の列が出てフォームが上がった → その高さ（少し余裕を足す）に寄せる
+     * - 上がらなかった（候補の列が最初から出ているキーボード）→ 見込みを減らす（入力フォームとのすき間が小さくなる）
+     * - 大きく上がった（複数行・絵文字など）→ 判断しない
+     */
+    private fun learnCandidates() {
+        val ime = imeId
+        if (ime.isBlank()) return
+        val old = candidateAllowance(ime)
+        val density = resources.displayMetrics.density
+        val rise = imeFirstRise / density
+        val updated = when {
+            imeFirstRise == 0 -> old * 0.6f
+            rise <= 90f -> (old + rise + 4f) / 2f
+            else -> return
+        }.coerceIn(0f, 72f)
+        prefs.edit().putFloat("ime_allow_$ime", updated).apply()
+        imeFirstRise = 0
+        imeOpenTarget = 0
+    }
+
     /** 入力フォームの上端（ユーザー補助が OFF・見つからないときは null）。キーボードから遠い欄なら、キーボードの上端。 */
     private fun formLine(kbTop: Int): Int? {
         val f = InputFieldLocator.inputFormTop(kbTop, dp(FORM_MAX_DP).toInt()) ?: return null
@@ -715,7 +835,7 @@ class MascotService : LifecycleService() {
     private fun perchPose(m: Mascot?): Pose? = when (perch) {
         Perch.TOP -> Pose.SIT.takeIf { m?.hasPose(it) == true }
         Perch.LEFT, Perch.RIGHT -> Pose.CLING.takeIf { m?.hasPose(it) == true }
-        Perch.BOTTOM -> null
+        Perch.BOTTOM, Perch.LEDGE -> null
     }
 
     /** いまの乗り場所に合わせて置く（座る・壁につかまる姿勢の画像が無いときは下の線に立つ）。 */
@@ -727,14 +847,22 @@ class MascotService : LifecycleService() {
         val (topLine, bottomLine) = lines()
         val content = view.contentRect(p.width, p.height)
         val m = c.mascots.active(settings.activeMascotId)
-        val effective = if (perchPose(m) == null) Perch.BOTTOM else perch
-        val minX = (-content.left).toInt()
-        val maxX = (sw - content.right).toInt()
+        // ウィンドウの上端：キーボードや会話画面で隠れている間は、下の線に立つ
+        val ledgeNow = ledge?.takeIf { perch == Perch.LEDGE && !MascotBus.chatVisible.value && it.top < bottomLine - dp(40) }
+        val effective = when {
+            perch == Perch.LEDGE -> if (ledgeNow != null) Perch.LEDGE else Perch.BOTTOM
+            perchPose(m) == null -> Perch.BOTTOM
+            else -> perch
+        }
+        val minX = (if (ledgeNow != null && effective == Perch.LEDGE) ledgeNow.left - content.left else -content.left).toInt()
+        val maxX = (if (ledgeNow != null && effective == Perch.LEDGE) ledgeNow.right - content.right else sw - content.right).toInt()
         var tx = p.x.coerceIn(minX, maxX.coerceAtLeast(minX))
         var ty = p.y
         when (effective) {
             // 足元をナビゲーションバーの上の線に
             Perch.BOTTOM -> ty = bottomLine - p.height
+            // 足元をウィンドウの上端に
+            Perch.LEDGE -> ty = (ledgeNow?.top ?: bottomLine) - p.height
             // 腰（画像の 6 割ほどの高さ）をステータスバーの下の線に
             Perch.TOP -> ty = (topLine - (content.top + content.height() * 0.62f)).toInt()
             Perch.LEFT -> { tx = minX; ty = ty.coerceIn(topLine, bottomLine - p.height) }
@@ -753,7 +881,7 @@ class MascotService : LifecycleService() {
         // 下の線へは、羽のようにゆっくりふんわり降りる（左右に少し揺れながら、最後はそっと着地）。それ以外はすっと寄せる
         val fromX = p.x
         val fromY = p.y
-        val drop = effective == Perch.BOTTOM && ty > fromY && !(gentle && kotlin.math.abs(ty - fromY) < dp(160))
+        val drop = (effective == Perch.BOTTOM || effective == Perch.LEDGE) && ty > fromY && !(gentle && kotlin.math.abs(ty - fromY) < dp(160))
         val dist = kotlin.math.hypot((tx - fromX).toFloat(), (ty - fromY).toFloat())
         // 勢いよく投げた・低い所から落ちた → すとんと落ちて地面で弾む。それ以外 → ふんわり降りる
         val quick = drop && (throwSpeed > dp(1800) || dist < dp(90))
@@ -1100,7 +1228,13 @@ class MascotService : LifecycleService() {
             cy < topLine + sh * 0.15f -> Perch.TOP
             cx < sw * 0.12f -> Perch.LEFT
             cx > sw * 0.88f -> Perch.RIGHT
-            else -> Perch.BOTTOM
+            else -> {
+                // 真下に分割画面・ポップアップのウィンドウがあれば、その上端に落ちて乗る
+                val w = ledgeBelow(p)
+                ledgeId = w?.id ?: -1
+                ledge = w?.bounds
+                if (w != null) Perch.LEDGE else Perch.BOTTOM
+            }
         }
     }
 

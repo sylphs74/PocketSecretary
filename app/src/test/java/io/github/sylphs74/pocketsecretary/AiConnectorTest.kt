@@ -18,9 +18,12 @@ class AiConnectorTest {
     @Test fun bundledConnectorsAreValid() {
         val dir = listOf(File("src/main/assets/ai-connectors"), File("app/src/main/assets/ai-connectors")).first { it.isDirectory }
         val files = dir.listFiles { f -> f.name.endsWith(".json") }!!.sortedBy { it.name }
-        assertEquals(5, files.size)
+        assertEquals(6, files.size)
         val ids = files.map { AiConnector.parse(it.readText(), bundled = true).id }.toSet()
-        assertEquals(setOf("openai", "claude", "gemini", "perplexity", "compat"), ids)
+        assertEquals(setOf("openai", "claude", "gemini", "perplexity", "compat", "local"), ids)
+        val local = AiConnector.parse(File(dir, "local.json").readText())
+        assertEquals(AiProtocol.LITERT_LM, local.protocol)
+        assertTrue(!local.vision && !local.webSearch && local.baseUrl.isEmpty())
         val openai = AiConnector.parse(File(dir, "openai.json").readText())
         assertEquals(AiProtocol.OPENAI_RESPONSES, openai.protocol)
         assertEquals("OPENAI_API", openai.refKey)
@@ -33,6 +36,15 @@ class AiConnectorTest {
             .filter { it.contains("\"spec\"") }.toList()
         assertTrue(examples.size >= 3)
         examples.forEach { AiConnector.parse(it) }
+    }
+
+    @Test fun localLlmNeedsNoKey() {
+        try {
+            AiConnector.parse("""{"spec":"pocketsecretary.ai-connector/1","id":"my-local","name":"x","protocol":"litert-lm","auth":{"type":"bearer"}}""")
+            fail()
+        } catch (e: InvalidConnectorException) {
+            assertEquals(1, e.errors.size)
+        }
     }
 
     @Test fun reportsAllProblems() {
