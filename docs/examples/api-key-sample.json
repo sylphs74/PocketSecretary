@@ -1,0 +1,30 @@
+{
+  "spec": "pocketsecretary-connector/1",
+  "id": "my-notes",
+  "name": "メモ API（サンプル）",
+  "description": "API キーで認証する REST API の書き方の例です（そのままでは動きません）",
+  "baseUrl": "https://api.example.com",
+  "auth": { "type": "api_key", "in": "header", "name": "X-API-Key", "setting": "apiKey" },
+  "settings": [
+    { "key": "apiKey", "label": "API キー", "secret": true, "hint": "サービスの管理画面で発行したキー" }
+  ],
+  "operations": [
+    {
+      "id": "search_notes",
+      "description": "メモを検索する",
+      "method": "GET",
+      "path": "/v1/notes",
+      "params": { "q": { "description": "検索語", "required": true }, "limit": { "type": "integer", "description": "件数" } },
+      "query": { "q": "{q}", "limit": "{limit|10}" },
+      "result": { "select": "items", "fields": ["id", "title", "updated_at"], "maxChars": 3000 }
+    },
+    {
+      "id": "create_note",
+      "description": "メモを作成する",
+      "method": "POST",
+      "path": "/v1/notes",
+      "params": { "title": { "required": true }, "body": { "description": "本文" }, "tags": { "type": "array", "description": "タグの配列" } },
+      "body": { "title": "{title}", "body": "{body|}", "tags": "{tags}", "created_from": "PocketSecretary {today}" }
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 入力中の欄の位置（座標）を問い合わせるためだけに使う。入力欄の出来事は「位置を測り直す合図」にだけ使い、文字は読まない -->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeViewFocused|typeViewTextChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagDefault"
+    android:canRetrieveWindowContent="true"
+    android:description="@string/input_locator_description"
+    android:notificationTimeout="100" />

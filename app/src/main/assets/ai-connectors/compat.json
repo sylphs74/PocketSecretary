@@ -1,0 +1,16 @@
+{
+  "spec": "pocketsecretary.ai-connector/1",
+  "id": "compat",
+  "version": 1,
+  "name": "OpenAI 互換（LAN 内の LLM など）",
+  "description": "Ollama・LM Studio・OpenRouter など。会話の履歴は端末内に暗号化して保存します",
+  "protocol": "openai-chat",
+  "baseUrl": "http://192.168.0.10:11434/v1",
+  "baseUrlEditable": true,
+  "auth": { "type": "bearer", "required": false, "hint": "（不要なら空欄）" },
+  "keyId": "CUSTOM",
+  "refKey": "COMPAT_API",
+  "maxTokensParam": "max_tokens",
+  "models": { "default": "", "list": true },
+  "capabilities": []
+}

@@ -1,0 +1,14 @@
+{
+  "spec": "pocketsecretary.ai-connector/1",
+  "id": "gemini",
+  "version": 1,
+  "name": "Gemini（Google API）",
+  "description": "会話の履歴は端末内に暗号化して保存します",
+  "protocol": "gemini-generate",
+  "baseUrl": "https://generativelanguage.googleapis.com/v1beta",
+  "auth": { "type": "header", "name": "x-goog-api-key", "hint": "AIza...", "url": "https://aistudio.google.com/apikey" },
+  "keyId": "GEMINI",
+  "refKey": "GEMINI_API",
+  "models": { "default": "gemini-3.8-flash", "list": true },
+  "capabilities": ["vision"]
+}

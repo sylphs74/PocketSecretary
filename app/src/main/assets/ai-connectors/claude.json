@@ -1,0 +1,15 @@
+{
+  "spec": "pocketsecretary.ai-connector/1",
+  "id": "claude",
+  "version": 1,
+  "name": "Claude（Anthropic API）",
+  "description": "会話の履歴は端末内に暗号化して保存します",
+  "protocol": "anthropic-messages",
+  "baseUrl": "https://api.anthropic.com/v1",
+  "auth": { "type": "header", "name": "x-api-key", "hint": "sk-ant-...", "url": "https://console.anthropic.com/settings/keys" },
+  "headers": { "anthropic-version": "2023-06-01" },
+  "keyId": "ANTHROPIC",
+  "refKey": "CLAUDE_API",
+  "models": { "default": "claude-sonnet-5-5", "list": true },
+  "capabilities": ["vision"]
+}

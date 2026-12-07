@@ -1,0 +1,14 @@
+{
+  "spec": "pocketsecretary.ai-connector/1",
+  "id": "openai",
+  "version": 1,
+  "name": "ChatGPT（OpenAI API）",
+  "description": "会話の履歴を OpenAI 側に保存します（Conversations API）。ChatGPT アプリの会話とは別です",
+  "protocol": "openai-responses",
+  "baseUrl": "https://api.openai.com/v1",
+  "auth": { "type": "bearer", "hint": "sk-...", "url": "https://platform.openai.com/api-keys" },
+  "keyId": "OPENAI",
+  "refKey": "OPENAI_API",
+  "models": { "default": "gpt-5.4-mini", "suggestions": ["gpt-5.4-mini", "gpt-5.4"], "list": true },
+  "capabilities": ["vision", "web_search", "streaming"]
+}

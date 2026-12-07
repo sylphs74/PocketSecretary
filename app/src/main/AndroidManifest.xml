@@ -1,0 +1,177 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- ポケットセクレタリーのフローティング表示 -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- 常駐（フォアグラウンドサービス）と通知 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- 音声入力 -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Google 連携：端末に同期している Google アカウントの予定・連絡先（連携画面で許可したときだけ使う） -->
+    <!-- 通勤：自宅・職場・乗換の駅に近づいたことを知る（通勤の設定で ON にしたときだけ使う） -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <uses-permission android:name="android.permission.WRITE_CALENDAR" />
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <uses-permission android:name="android.permission.WRITE_CONTACTS" />
+    <!-- 使っているアプリの判定（設定画面でユーザーが許可） -->
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
+    <!-- 端末操作: アラーム・タイマー -->
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+    <!-- 定期実行を時刻どおりに動かす（設定画面でユーザーが許可。未許可なら数分ずれることがある） -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+
+    <!-- Android 11 以降のパッケージ可視性（アプリ起動・アプリ名の取得・音声認識・読み上げ） -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
+        </intent>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="google.navigation" />
+        </intent>
+    </queries>
+
+    <application
+        android:name=".PocketSecretaryApp"
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.PocketSecretary"
+        android:usesCleartextTraffic="true">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- ポケットセクレタリーに話しかける画面。他アプリの上に半透明で開き、最近使ったアプリには残さない -->
+        <activity
+            android:name=".chat.ChatActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:taskAffinity="io.github.sylphs74.pocketsecretary.chat"
+            android:theme="@style/Theme.PocketSecretary.Chat"
+            android:windowSoftInputMode="adjustResize" />
+
+        <service
+            android:name=".overlay.MascotService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Desktop mascot: keeps a user-chosen character floating over other apps and reacts to device state" />
+        </service>
+
+        <!-- AI が操作するアプリ内ブラウザ（画面回転で作業が止まらないよう再生成しない） -->
+        <activity
+            android:name=".browser.BrowserActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:windowSoftInputMode="adjustResize" />
+
+
+        <!-- 外部サービスのログイン（OAuth）からの戻り先 -->
+        <activity
+            android:name=".connect.OAuthRedirectActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="io.github.sylphs74.pocketsecretary" android:host="oauth2redirect" />
+            </intent-filter>
+        </activity>
+
+        <!-- 任意のユーザー補助：キーボードが出ているとき、入力中の欄の位置（座標）だけを調べて入力フォームの上に立つ。文字や画面の内容は読まない -->
+        <service
+            android:name=".overlay.InputFieldLocator"
+            android:exported="true"
+            android:label="@string/input_locator_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/input_locator" />
+        </service>
+
+        <!-- AI アプリ（ChatGPT など）の通知をポケットセクレタリーが報告する。「通知へのアクセス」をユーザーが許可したときだけ動く -->
+        <service
+            android:name=".notify.AiNotificationListener"
+            android:exported="false"
+            android:label="@string/notify_listener_label"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <receiver
+            android:name=".overlay.BootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".schedule.ScheduleAlarmReceiver"
+            android:exported="false" />
+
+        <!-- 通勤：駅に近づいた（ジオフェンス）・行き先の選択（通知のボタン） -->
+        <receiver
+            android:name=".commute.CommuteReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".widget.MascotWidget"
+            android:exported="false"
+            android:label="@string/widget_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/mascot_widget_info" />
+        </receiver>
+    </application>
+</manifest>

@@ -1,0 +1,28 @@
+{
+  "spec": "pocketsecretary-connector/1",
+  "id": "open-meteo",
+  "name": "天気予報（Open-Meteo）",
+  "description": "緯度・経度を指定して、今日から 7 日間の天気予報を取得します（API キー不要）",
+  "baseUrl": "https://api.open-meteo.com",
+  "auth": { "type": "none" },
+  "headers": { "Accept": "application/json" },
+  "operations": [
+    {
+      "id": "forecast",
+      "description": "指定した地点の 7 日間の天気予報（最高・最低気温、降水確率、天気コード）",
+      "method": "GET",
+      "path": "/v1/forecast",
+      "params": {
+        "latitude": { "type": "number", "description": "緯度（例: 東京 35.68）", "required": true },
+        "longitude": { "type": "number", "description": "経度（例: 東京 139.76）", "required": true }
+      },
+      "query": {
+        "latitude": "{latitude}",
+        "longitude": "{longitude}",
+        "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max",
+        "timezone": "auto"
+      },
+      "result": { "select": "daily", "maxChars": 3000 }
+    }
+  ]
+}

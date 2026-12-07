@@ -1,0 +1,111 @@
+package io.github.sylphs74.pocketsecretary.schedule
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import androidx.core.app.NotificationCompat
+import io.github.sylphs74.pocketsecretary.R
+import io.github.sylphs74.pocketsecretary.actions.DeviceActions
+import io.github.sylphs74.pocketsecretary.chat.ChatActivity
+import io.github.sylphs74.pocketsecretary.data.Provider
+import io.github.sylphs74.pocketsecretary.data.SettingsRepository
+import io.github.sylphs74.pocketsecretary.llm.Assistant
+import io.github.sylphs74.pocketsecretary.llm.ChatClients
+import io.github.sylphs74.pocketsecretary.core.adapter.Capability
+import io.github.sylphs74.pocketsecretary.core.adapter.LocalHistoryAdapter
+import io.github.sylphs74.pocketsecretary.llm.Source
+import io.github.sylphs74.pocketsecretary.llm.Turn
+import io.github.sylphs74.pocketsecretary.mascot.MascotBus
+import io.github.sylphs74.pocketsecretary.mascot.MascotRepository
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+/**
+ * 定期実行を 1 件実行し、結果をポケットセクレタリーの吹き出し・会話履歴に出す。
+ * ポケットセクレタリーが見えていないとき（画面 OFF・常駐停止中など）は Android の通知でも知らせる。
+ */
+class ScheduleRunner(
+    private val context: Context,
+    private val settings: SettingsRepository,
+    private val mascots: MascotRepository,
+    private val assistant: Assistant,
+) {
+    /** 実行して結果の文を返す。 */
+    suspend fun run(s: Schedule): String {
+        var sources = emptyList<Source>()
+        val text = try {
+            when (s.kind) {
+                ScheduleKind.REMINDER -> s.content.ifBlank { "「${s.title}」の時間です" }
+                ScheduleKind.AI -> {
+                    val ses = assistant.session()
+                    val st = ses.settings
+                    // 定期実行で AI（コネクター）を明示的に指定していればそれを、なければ常駐中のキャラクターの接続先を使う（失敗しても切り替えない）
+                    // 以前の版は会社（Provider）の名前で覚えていたので、コネクターの id に読み替える
+                    val explicitId = s.provider.takeIf { it.isNotBlank() }?.let { io.github.sylphs74.pocketsecretary.core.connector.AiConnectorRegistry.BY_PROVIDER[it] ?: it }
+                    val composition = (context.applicationContext as io.github.sylphs74.pocketsecretary.PocketSecretaryApp).container.composition
+                    val adapter = explicitId?.let { composition.connectors.get(it) }?.let { composition.build(it, ses.mascot, st) } ?: ses.adapter
+                    if (!adapter.has(Capability.NATIVE_MESSAGES)) {
+                        error("接続先（${adapter.label}）では AI への質問の定期実行は使えません。定期実行の設定で AI を指定してください")
+                    }
+                    val modules = ses.modules.filter { adapter.has(it.requires) }.toSet()
+                    val now = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy年M月d日(E) H:mm", Locale.JAPANESE))
+                    // 外部サービスの連携（メールの確認など）も使える
+                    val reply = assistant.chatWithTools(
+                        adapter,
+                        assistant.schedulePrompt(ses.mascot, modules, nativeSearch = adapter.has(Capability.WEB_SEARCH)),
+                        listOf(Turn("user", "【定期実行「${s.title}」 $now】\n${s.content}")),
+                        modules,
+                        stateless = true,
+                    )
+                    sources = reply.sources
+                    DeviceActions.extract(reply.text).first.ifBlank { "AI から結果の報告がありませんでした（もう一度実行するか、依頼の文を見直してください）" }
+                }
+                ScheduleKind.ACTION -> {
+                    val a = runCatching { JSONObject(s.action) }.getOrNull() ?: error("操作の内容が読めません")
+                    val r = withContext(Dispatchers.Main) { DeviceActions.execute(context, a) }
+                    if (r.ok) "「${s.title}」: ${r.message}" else error(r.message)
+                }
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            "定期実行「${s.title}」に失敗しました: ${e.message}"
+        }
+        withContext(Dispatchers.Main) { assistant.postScheduleResult(s.title, text, sources) }
+        notifyIfHidden(s, text)
+        return text
+    }
+
+    private fun notifyIfHidden(s: Schedule, text: String) {
+        val snap = MascotBus.snapshot.value
+        if (MascotBus.overlayVisible.value && snap.screenOn) return
+        val nm = context.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL, "定期実行の結果", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = "定期実行（AI への質問・リマインダー・端末操作）の結果"
+            }
+        )
+        val pi = PendingIntent.getActivity(
+            context, s.id.hashCode(), ChatActivity.intent(context, voice = false),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val n = NotificationCompat.Builder(context, CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_secretary)
+            .setContentTitle(s.title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setContentIntent(pi)
+            .setAutoCancel(true)
+            .build()
+        runCatching { nm.notify(s.id.hashCode(), n) }
+    }
+
+    companion object {
+        private const val CHANNEL = "schedule"
+    }
+}

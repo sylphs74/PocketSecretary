@@ -1,0 +1,14 @@
+{
+  "spec": "pocketsecretary.ai-connector/1",
+  "id": "perplexity",
+  "version": 1,
+  "name": "Perplexity（API）",
+  "description": "Web 検索つき。会話の履歴は端末内に暗号化して保存します。モデル欄は fast / low / medium / high / xhigh か provider/model 形式",
+  "protocol": "perplexity-agent",
+  "baseUrl": "https://api.perplexity.ai/v1",
+  "auth": { "type": "bearer", "hint": "pplx-...", "url": "https://www.perplexity.ai/account/api" },
+  "keyId": "PERPLEXITY",
+  "refKey": "PERPLEXITY_API",
+  "models": { "default": "fast", "suggestions": ["fast", "low", "medium", "high", "xhigh"], "list": true },
+  "capabilities": ["web_search"]
+}
