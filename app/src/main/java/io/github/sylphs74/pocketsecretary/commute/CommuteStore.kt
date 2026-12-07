@@ -58,14 +58,17 @@ enum class TransitSite(val label: String, val domain: String, val diaInfo: Strin
     ;
 
     fun url(from: String, to: String, t: java.time.LocalDateTime): String {
-        val f = android.net.Uri.encode(from)
-        val g = android.net.Uri.encode(to)
+        val f = enc(from)
+        val g = enc(to)
+        // 駅名は %E6… のように符号化されるので、String.format には通さない（%E が書式と見なされて失敗する）
+        fun two(n: Int) = n.toString().padStart(2, '0')
         return when (this) {
-            YAHOO -> "https://transit.yahoo.co.jp/search/result?from=$f&to=$g&y=${t.year}&m=%02d&d=%02d&hh=%02d&m1=${t.minute / 10}&m2=${t.minute % 10}&type=1&ticket=ic&s=0"
-                .format(t.monthValue, t.dayOfMonth, t.hour)
+            YAHOO -> "https://transit.yahoo.co.jp/search/result?from=$f&to=$g&y=${t.year}&m=${two(t.monthValue)}&d=${two(t.dayOfMonth)}&hh=${two(t.hour)}&m1=${t.minute / 10}&m2=${t.minute % 10}&type=1&ticket=ic&s=0"
             JORUDAN -> "https://www.jorudan.co.jp/norikae/cgi/nori.cgi?eki1=$f&eki2=$g&Dyy=${t.year}&Dmm=${t.monthValue}&Ddd=${t.dayOfMonth}&Dhh=${t.hour}&Dmn1=${t.minute / 10}&Dmn2=${t.minute % 10}&Cway=0&S=%E6%A4%9C%E7%B4%A2"
         }
     }
+
+    private fun enc(s: String): String = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 }
 
 /** いま向かっている先（駅に近づいてから数時間だけ覚えておき、乗換駅でも同じゴールで案内する）。 */
