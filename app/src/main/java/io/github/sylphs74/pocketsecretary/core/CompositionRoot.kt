@@ -84,6 +84,14 @@ class CompositionRoot(context: Context, val connectors: AiConnectorRegistry) {
     fun labelOf(id: String): String = connectors.get(id)?.name
         ?: id
 
+    /** 裏方の仕事（通知の要約・定期実行・通勤ルート）の接続先：同じ接続先で、モデルだけ「裏方のモデル」にする。 */
+    fun backgroundAdapter(m: Mascot?, s: AppSettings): ConversationAdapter {
+        val c = connectionOf(m, s)
+        if (c.backgroundModel.isBlank()) return adapter(m, s)
+        val def = connectors.get(c.connector) ?: return adapter(m, s)
+        return build(def, m, s, c.backgroundModel.trim(), useWebSearch = m?.moduleOn(CharacterModule.WEB_RESEARCH) ?: true)
+    }
+
     fun adapter(m: Mascot?, s: AppSettings): ConversationAdapter {
         val c = connectionOf(m, s)
         val def = connectors.get(c.connector)
@@ -99,7 +107,8 @@ class CompositionRoot(context: Context, val connectors: AiConnectorRegistry) {
         val headers = def.headers + def.auth.headers(key)
         return when (def.protocol) {
             AiProtocol.OPENAI_RESPONSES -> OpenAiConversationAdapter(
-                ref, key, model, base, refs, m?.id ?: "default",
+                // 会話を共有するときは、AI 側の会話も全員で一つにする
+                ref, key, model, base, refs, if (s.sharedHistory) io.github.sylphs74.pocketsecretary.llm.Assistant.SHARED else m?.id ?: "default",
                 // 「Web で調べる」が有効なら、AI 側の Web 検索をそのまま使う
                 webSearch = def.webSearch && useWebSearch,
                 headers = headers, vision = def.vision, streaming = def.streaming,
@@ -113,14 +122,11 @@ class CompositionRoot(context: Context, val connectors: AiConnectorRegistry) {
             AiProtocol.GEMINI_GENERATE -> LocalHistoryAdapter(ref, GeminiClient(key, model, base, headers, def.name), def.vision, def.webSearch)
             AiProtocol.PERPLEXITY_AGENT -> LocalHistoryAdapter(ref, PerplexityAgentClient(key, model, base, headers, def.name), def.vision, def.webSearch)
             AiProtocol.TEMPLATE -> LocalHistoryAdapter(ref, TemplateClient(def, key, model, base), def.vision, def.webSearch)
-            // 端末内 LLM：画像・Web 検索は使えない
-            AiProtocol.LITERT_LM -> LocalHistoryAdapter(ref, io.github.sylphs74.pocketsecretary.llm.LiteRtClient(context, model, def.name))
         }
     }
 
     /** モデルの一覧（API から取れるコネクターだけ）。 */
     suspend fun listModels(def: AiConnector, s: AppSettings, m: Mascot? = null): List<String> {
-        if (def.protocol == AiProtocol.LITERT_LM) return io.github.sylphs74.pocketsecretary.llm.LocalModels.list(context)
         if (!def.listModels) return def.modelSuggestions
         val key = keyOf(m, def, s)
         val base = baseUrl(def, s)
@@ -131,7 +137,6 @@ class CompositionRoot(context: Context, val connectors: AiConnectorRegistry) {
             AiProtocol.GEMINI_GENERATE -> GeminiClient(key, "", base, headers, def.name)
             AiProtocol.PERPLEXITY_AGENT -> PerplexityAgentClient(key, "", base, headers, def.name)
             AiProtocol.TEMPLATE -> return def.modelSuggestions
-            AiProtocol.LITERT_LM -> return io.github.sylphs74.pocketsecretary.llm.LocalModels.list(context)
         }
         return (def.modelSuggestions + client.listModels()).distinct()
     }

@@ -72,7 +72,14 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         listen.value = ListenState.Idle
     }
 
-    fun cancelThinking() = c.assistant.cancel()
+    /** 中止する。まだ答えていない発言は取り下げ、その文を返す（入力欄に戻す）。 */
+    fun cancelThinking(): String? = c.assistant.cancelAndTakeBack()
+    fun retry() = c.assistant.retry()
+
+    /** 通勤ルートを調べ直す（調べられなかったとき）。 */
+    fun retryCommute(from: String, goal: String) {
+        c.scope.launch { c.commutePlanner.plan(from, goal, ask = false) }
+    }
     fun stopSpeaking() = c.assistant.stopSpeaking()
     fun clear() = c.assistant.clear()
 

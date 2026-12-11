@@ -92,6 +92,12 @@ class GeminiImageGenerator(private val apiKey: String, private val model: String
 
 /** ポケットセクレタリー用の指示文。 */
 object MascotPrompts {
+    /** 服の範囲を作るため、服だけを緑一色で塗らせる（位置・大きさは変えさせない）。 */
+    const val OUTFIT_MASK =
+        "Edit this exact image. Repaint ONLY the character's clothing (all garments: tops, jackets, coats, dresses, skirts, pants, " +
+            "sleeves, belts, sashes and other fabric parts of the outfit) with one flat, solid, pure green color #00FF00 — no shading, no texture, no outlines. " +
+            "Do NOT paint the hair, skin, face, eyes, hands, shoes, headset or other accessories. Keep everything else exactly as it is, " +
+            "including the white background. Do not move, resize, crop, rotate or redraw the character; keep the same pose, position and framing pixel for pixel."
     data class BaseOptions(
         val fullBody: Boolean = true,
         val chibi: Boolean = false,

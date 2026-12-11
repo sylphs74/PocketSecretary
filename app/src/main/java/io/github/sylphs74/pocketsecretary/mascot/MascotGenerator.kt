@@ -31,6 +31,11 @@ data class GenState(
     val posesDone: Int = 0,
     val posesTotal: Int = 0,
     val posesFailed: Int = 0,
+    /** 服の範囲の準備状況（服の色をテーマに合わせるとき） */
+    val outfitBusy: Boolean = false,
+    val outfitDone: Int = 0,
+    val outfitTotal: Int = 0,
+    val outfitFailed: Int = 0,
 )
 
 class MascotGenerator(
@@ -114,6 +119,7 @@ class MascotGenerator(
         if (missing.isEmpty()) {
             set(id) { it.copy(posesBusy = false, posesDone = total, posesTotal = total, posesFailed = 0) }
             ensureSkeletons(id)
+            ensureOutfitMasks(id)
             return
         }
         set(id) { it.copy(posesBusy = true, posesDone = total - missing.size, posesTotal = total, posesFailed = 0) }
@@ -129,10 +135,56 @@ class MascotGenerator(
             set(id) { it.copy(posesBusy = false) }
             poseJobs.remove(id)
             ensureSkeletons(id)
+            ensureOutfitMasks(id)
         }
     }
 
     private val rigJobs = HashMap<String, Job>()
+    private val outfitJobs = HashMap<String, Job>()
+
+    /**
+     * 服の色をテーマに合わせるため、各画像の服の範囲を作る（画像ごとに 1 回、AI に服だけ緑一色で塗った絵を描かせる）。
+     * 動作用の画像が作り終わってから呼ぶ。失敗した画像は、次に呼ばれたときにやり直す。
+     */
+    fun ensureOutfitMasks(id: String) {
+        if (outfitJobs[id]?.isActive == true) return
+        val m = repo.get(id) ?: return
+        if (!m.outfitTheme) return
+        val files = repo.imagesWithoutOutfitMask(m)
+        if (files.isEmpty()) {
+            set(id) { it.copy(outfitBusy = false, outfitFailed = 0) }
+            return
+        }
+        set(id) { it.copy(outfitBusy = true, outfitDone = 0, outfitTotal = files.size, outfitFailed = 0) }
+        outfitJobs[id] = scope.launch {
+            withContext(Dispatchers.Default) {
+                files.map { f ->
+                    async {
+                        val ok = runCatching { doOutfitMask(id, f) }.onFailure {
+                            if (it is kotlinx.coroutines.CancellationException) throw it
+                        }.getOrDefault(false)
+                        set(id) { if (ok) it.copy(outfitDone = it.outfitDone + 1) else it.copy(outfitFailed = it.outfitFailed + 1) }
+                    }
+                }.awaitAll()
+            }
+            set(id) { it.copy(outfitBusy = false) }
+            outfitJobs.remove(id)
+        }
+    }
+
+    private suspend fun doOutfitMask(id: String, image: java.io.File): Boolean {
+        val m = repo.get(id) ?: return false
+        val original = loadBitmap(image) ?: return false
+        val (pad, rect) = withContext(Dispatchers.Default) { OutfitTint.padTo23(flattenOnWhite(original)) }
+        val gen = ImageGenerators.create(settings.current())
+        val painted = gate.withPermit { gen.edit(pad, MascotPrompts.OUTFIT_MASK) }
+        val mask = withContext(Dispatchers.Default) {
+            val back = OutfitTint.unpad(painted, rect, pad.width, pad.height, original.width, original.height)
+            OutfitTint.buildMask(original, back)
+        } ?: return false
+        withContext(Dispatchers.IO) { repo.saveOutfitMask(m, image, mask) }
+        return true
+    }
 
     /**
      * 手足を動かすため、各画像の関節の位置を AI に画像を見せて調べる（画像ごとに 1 回だけ）。

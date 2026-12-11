@@ -33,9 +33,9 @@ class ScheduleWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val c = (applicationContext as PocketSecretaryApp).container
         val now = System.currentTimeMillis()
         for (s in c.schedules.due(now)) {
-            val result = c.scheduleRunner.run(s)
+            val r = c.scheduleRunner.run(s)
             // 少し早く起きた場合でも同じ回を二重に実行しないよう、予定時刻以降として記録する
-            c.schedules.markRun(s.id, maxOf(now, s.nextRun), result)
+            c.schedules.markRun(s.id, maxOf(now, s.nextRun), r.text, r.ok)
         }
         c.schedules.arm()
         return Result.success()

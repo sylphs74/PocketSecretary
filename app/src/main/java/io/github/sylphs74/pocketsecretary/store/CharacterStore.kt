@@ -55,7 +55,8 @@ class CharacterStore(private val context: Context) {
             .addQueryParameter("license", "cc0,pdm")
             .addQueryParameter("category", "illustration,digitized_artwork")
             .addQueryParameter("mature", "false")
-            .addQueryParameter("page_size", "30")
+            // API キーなしで使うときは、1 回に 20 件まで
+            .addQueryParameter("page_size", PAGE_SIZE.toString())
             .addQueryParameter("page", page.toString())
             .build().toString()
         return parse(Http.getJson(url, mapOf("User-Agent" to USER_AGENT)))
@@ -91,16 +92,20 @@ class CharacterStore(private val context: Context) {
 
     /** サムネイル（一覧の表示用）。 */
     suspend fun thumbnail(url: String): ByteArray = withContext(Dispatchers.IO) {
-        val req = Request.Builder().url(url).header("User-Agent", USER_AGENT).build()
+        val req = Request.Builder().url(url).header("User-Agent", USER_AGENT)
+            .header("Accept", "image/webp,image/png,image/jpeg,image/gif,image/*;q=0.8").build()
         Http.client.newCall(req).await().use { res ->
             if (!res.isSuccessful) throw IOException("HTTP ${res.code}")
-            res.body?.bytes() ?: throw IOException("空")
+            val body = res.body ?: throw IOException("空")
+            if (body.contentLength() > 12L * 1024 * 1024) throw IOException("画像が大きすぎます")
+            body.bytes()
         }
     }
 
     companion object {
         const val API = "https://api.openverse.org/v1/images/"
         const val DEFAULT_QUERY = "character illustration"
+        const val PAGE_SIZE = 20
         private const val USER_AGENT = "PocketSecretary/2.0 (Android; +https://github.com/sylphs74/PocketSecretary)"
         private const val MAX_BYTES = 25L * 1024 * 1024
 
@@ -119,7 +124,8 @@ class CharacterStore(private val context: Context) {
                     creator = o.optString("creator").takeUnless { it == "null" }.orEmpty(),
                     license = license,
                     url = url,
-                    thumbnail = o.optString("thumbnail").ifBlank { url },
+                    // JSON の null は optString だと文字列の "null" になるので、空として扱う
+                    thumbnail = o.optString("thumbnail").takeUnless { it == "null" || !it.startsWith("http") } ?: url,
                     landing = o.optString("foreign_landing_url").takeUnless { it == "null" }.orEmpty(),
                     width = o.optInt("width"),
                     height = o.optInt("height"),

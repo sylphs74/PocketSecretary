@@ -35,6 +35,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -108,9 +110,22 @@ fun SettingTextField(
 ) {
     var text by remember(label) { mutableStateOf(value) }
     var show by remember { mutableStateOf(false) }
+    // 外から値が変わったとき（一覧からモデルを選んだ など）は、入力欄にも反映する。
+    // ただし、自分が打って送った値（保存が追いついて戻ってきたもの）では入力欄を書き換えない（打った文字が消えないように）
+    val sent = remember(label) { ArrayDeque<String>() }
+    var seen by remember(label) { mutableStateOf(value) }
+    if (value != seen) {
+        seen = value
+        if (value.trim() != text.trim() && sent.none { it.trim() == value.trim() }) text = value
+    }
     OutlinedTextField(
         value = text,
-        onValueChange = { text = it; onCommit(it) },
+        onValueChange = {
+            text = it
+            sent.addLast(it)
+            if (sent.size > 40) sent.removeFirst()
+            onCommit(it)
+        },
         label = { Text(label) },
         singleLine = singleLine,
         minLines = minLines,

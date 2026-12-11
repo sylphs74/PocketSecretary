@@ -14,7 +14,7 @@ class CharacterStoreTest {
            "thumbnail": "https://api.openverse.org/v1/images/a-1/thumb/", "foreign_landing_url": "https://commons.wikimedia.org/wiki/File:Robot.png",
            "width": 800, "height": 1200, "filetype": "png"},
           {"id": "b-2", "title": "Cat", "creator": null, "license": "by", "url": "https://example.com/cat.jpg"},
-          {"id": "c-3", "title": "", "creator": "bob", "license": "pdm", "url": "https://example.com/old.jpg", "filetype": null}
+          {"id": "c-3", "title": "", "creator": "bob", "license": "pdm", "url": "https://example.com/old.jpg", "filetype": null, "thumbnail": null}
         ]}
         """.trimIndent(),
     )

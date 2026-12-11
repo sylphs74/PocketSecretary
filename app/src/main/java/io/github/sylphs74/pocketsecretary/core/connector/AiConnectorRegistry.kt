@@ -51,6 +51,12 @@ class AiConnectorRegistry(private val context: Context) {
                 prefs.edit().putInt("bundled_${def.id}", def.version).putInt("bundled_hash_${def.id}", text.hashCode()).apply()
             }
         }
+        // 同梱をやめた標準コネクター：書き出したまま手を加えていなければ消す
+        for (id in RETIRED) {
+            val f = File(folder, "$id.json")
+            if (f.isFile && f.readText().hashCode() == prefs.getInt("bundled_hash_$id", 0)) f.delete()
+            if (prefs.contains("bundled_$id")) prefs.edit().remove("bundled_$id").remove("bundled_hash_$id").apply()
+        }
         val bundledIds = bundled.map { it.removeSuffix(".json") }.toSet()
         val loaded = LinkedHashMap<String, AiConnector>()
         val errs = ArrayList<ConnectorLoadError>()
@@ -105,8 +111,11 @@ class AiConnectorRegistry(private val context: Context) {
     fun setBaseUrl(id: String, v: String) { prefs.edit().putString("base_$id", v.trim().trimEnd('/')).apply() }
 
     companion object {
+        /** 同梱をやめた標準コネクターの id（local：端末内 LLM。2026-12-09 に取りやめ）。 */
+        private val RETIRED = listOf("local")
+
         const val ASSET_DIR = "ai-connectors"
-        private val ORDER = listOf("openai", "claude", "gemini", "perplexity", "compat", "local")
+        private val ORDER = listOf("openai", "claude", "gemini", "perplexity", "compat")
 
         /** 以前の版の接続先（種類の名前）→ コネクターの id。 */
         val LEGACY = mapOf(

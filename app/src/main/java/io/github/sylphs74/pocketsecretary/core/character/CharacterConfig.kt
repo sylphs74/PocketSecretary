@@ -17,12 +17,15 @@ data class ConnectionConfig(
     val chatUrl: String = "",
     /** 画面を埋め込む型の接続先で、表示中の応答を端末内で読み上げる（本人が ON にしたときだけ）。 */
     val readAloudWeb: Boolean = false,
+    /** 裏方の仕事（通知の要約・定期実行・通勤ルート）に使うモデル。空なら会話と同じモデル。 */
+    val backgroundModel: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("connector", connector)
         .put("model", model)
         .put("chatUrl", chatUrl)
         .put("readAloudWeb", readAloudWeb)
+        .put("backgroundModel", backgroundModel)
 
     companion object {
         fun fromJson(o: JSONObject?): ConnectionConfig? {
@@ -30,7 +33,7 @@ data class ConnectionConfig(
             // 以前の版は接続先の種類（kind）で覚えていたので、コネクターの id に読み替える
             val id = o.optString("connector").ifBlank { AiConnectorRegistry.LEGACY[o.optString("kind")].orEmpty() }
             if (id.isBlank()) return null
-            return ConnectionConfig(id, o.optString("model"), o.optString("chatUrl"), o.optBoolean("readAloudWeb"))
+            return ConnectionConfig(id, o.optString("model"), o.optString("chatUrl"), o.optBoolean("readAloudWeb"), o.optString("backgroundModel"))
         }
     }
 }

@@ -17,10 +17,6 @@
 -dontwarn com.sun.mail.**
 -dontwarn javax.activation.**
 
-# 端末内 LLM（LiteRT-LM）：ネイティブ側から名前で呼ばれるクラス・メソッドを残す
--keep class com.google.ai.edge.litertlm.** { *; }
--dontwarn com.google.ai.edge.litertlm.**
-
 # 3D モデルの描画（Filament）：ネイティブ側から名前で呼ばれるクラスを残す
 -keep class com.google.android.filament.** { *; }
 -dontwarn com.google.android.filament.**

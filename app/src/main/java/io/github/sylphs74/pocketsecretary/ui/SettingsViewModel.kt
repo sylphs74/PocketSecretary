@@ -94,13 +94,23 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     val storeLoading = MutableStateFlow(false)
     val storeImporting = MutableStateFlow<String?>(null)
     private var storeJob: kotlinx.coroutines.Job? = null
+    private var storeQuery = ""
+    private var storePage = 1
+    /** 続きがありそうか（前の検索で 1 ページ分そろって返ってきた）。 */
+    val storeHasMore = MutableStateFlow(false)
 
-    fun searchStore(query: String) {
+    fun searchStore(query: String, more: Boolean = false) {
         storeJob?.cancel()
+        if (!more) { storeQuery = query; storePage = 1 } else storePage++
+        val page = storePage
         storeJob = viewModelScope.launch {
             storeLoading.value = true
-            runCatching { c.store.search(query) }
-                .onSuccess { storeResults.value = it; if (it.isEmpty()) message.value = "見つかりませんでした" }
+            runCatching { c.store.search(storeQuery, page) }
+                .onSuccess {
+                    storeResults.value = if (more) (storeResults.value + it).distinctBy { i -> i.id } else it
+                    storeHasMore.value = it.size >= io.github.sylphs74.pocketsecretary.store.CharacterStore.PAGE_SIZE / 2
+                    if (storeResults.value.isEmpty()) message.value = "見つかりませんでした"
+                }
                 .onFailure { if (it !is CancellationException) message.value = "検索に失敗: ${it.message}" }
             storeLoading.value = false
         }
@@ -174,6 +184,14 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
 
     fun updateMascot(id: String, f: (Mascot) -> Mascot) {
         viewModelScope.launch { c.mascots.update(id, f) }
+    }
+
+    /** 服の色をテーマに合わせる。ON にしたら服の範囲の準備を始める。 */
+    fun setOutfitTheme(id: String, on: Boolean) {
+        viewModelScope.launch {
+            c.mascots.update(id) { it.copy(outfitTheme = on) }
+            if (on) c.generator.ensureOutfitMasks(id)
+        }
     }
 
     fun deleteMascot(id: String) {

@@ -25,6 +25,10 @@ import io.github.sylphs74.pocketsecretary.voice.SpeechOutput
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -38,6 +42,9 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /** チャット欄の 1 行。kind: user / assistant / report（通知の報告）/ action / error */
+/** 返答を取れなかったことを示す表示か（会話の画面に「再送」を出す）。 */
+fun isFailure(text: String): Boolean = text.startsWith("応答の取得に失敗しました") || text.startsWith("AI の返答が空")
+
 data class ChatMessage(
     val kind: String,
     val text: String,
@@ -81,12 +88,16 @@ class Assistant(
     init {
         // 常駐するキャラクターが変わったら、そのキャラクターの会話に切り替える（前の応答は止める）
         scope.launch {
-            settings.settings.map { it.activeMascotId }.distinctUntilChanged().collect { id ->
-                val resolved = mascots.active(id)?.id ?: "default"
+            settings.settings.map { it.activeMascotId to it.sharedHistory }.distinctUntilChanged().collect { (id, shared) ->
+                // 会話を共有するときは、全員で一つの会話（"shared"）を使う
+                val resolved = if (shared) SHARED else mascots.active(id)?.id ?: "default"
                 if (resolved == currentId) return@collect
                 job?.cancel()
                 MascotBus.thinking.value = false
-                val list = withContext(Dispatchers.IO) { load(resolved) }
+                val exists = withContext(Dispatchers.IO) { fileOf(resolved).isFile }
+                // 共有を始めたときは、いまの会話を引き継ぐ
+                val list = if (resolved == SHARED && !exists && currentId != null) _messages.value
+                    else withContext(Dispatchers.IO) { load(resolved) }
                 // 読み込みより先に話しかけていた場合は、その発言を消さずに後ろにつなげる
                 val early = if (currentId == null) _messages.value else emptyList()
                 currentId = resolved
@@ -105,6 +116,14 @@ class Assistant(
         return Session(m, s, a, composition.modules(m, a))
     }
 
+    /** 裏方の仕事（通知の要約・定期実行・通勤ルート）用：キャラクターで「裏方のモデル」を選んでいればそのモデルにする。 */
+    suspend fun backgroundSession(): Session {
+        val s = settings.current()
+        val m = mascots.active(s.activeMascotId)
+        val a = composition.backgroundAdapter(m, s)
+        return Session(m, s, a, composition.modules(m, a))
+    }
+
     val busy: StateFlow<Boolean> get() = MascotBus.thinking
 
     fun send(text: String) {
@@ -113,14 +132,94 @@ class Assistant(
         speech.stop()
         post(ChatMessage("user", t))
         connectors.userSpoke()
-        job = scope.launch { respond() }
+        // 中止した前の応答が、まだ後片付けの途中かもしれない：終わるのを待ってから答える
+        // （待たずに始めると、前の応答の後片付けで「考え中」が消えたり、同じ会話に二つの応答が重なったりする）
+        val prev = job
+        MascotBus.thinking.value = true
+        job = scope.launch(UsageTag("会話")) {
+            try {
+                prev?.cancelAndJoin()
+                respond()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                post(ChatMessage("error", "応答の取得に失敗しました: ${e.message}"))
+            } finally {
+                // 中止されていなければ「考え中」を消す（中止のときは cancel() が消し、次の応答の表示はそのまま）
+                if (currentCoroutineContext().isActive) MascotBus.thinking.value = false
+            }
+        }
+    }
+
+    /**
+     * 返答の取得に失敗したとき、もう一度答えさせる（同じ発言は会話に足さず、失敗の表示だけを消して、そこまでの続きから答え直す）。
+     */
+    fun retry() {
+        if (MascotBus.thinking.value) return
+        val list = _messages.value
+        val lastUser = list.indexOfLast { it.kind == "user" }
+        if (lastUser < 0) return
+        // 最後に出ているのが失敗の表示のときだけ（途中の一言「確認しますね」や連携の結果のあとで失敗した場合も、続きから答え直す）
+        val last = list.lastOrNull { it.kind != "tool" } ?: return
+        if (!(last.kind == "error" && isFailure(last.text))) return
+        _messages.value = list.filterIndexed { i, m -> i <= lastUser || !(m.kind == "error" && isFailure(m.text)) }
+        speech.stop()
+        val prev = job
+        MascotBus.thinking.value = true
+        job = scope.launch(UsageTag("会話")) {
+            try {
+                prev?.cancelAndJoin()
+                respond()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                post(ChatMessage("error", "応答の取得に失敗しました: ${e.message}"))
+            } finally {
+                if (currentCoroutineContext().isActive) MascotBus.thinking.value = false
+            }
+        }
     }
 
     fun cancel() {
         job?.cancel()
         MascotBus.thinking.value = false
+        _streaming.value = null
+        MascotBus.speaking.value = false
         speech.stop()
     }
+
+    /**
+     * 返答の途中で中止し、まだ答えていない最後の発言を会話から取り下げて、その文を返す（入力欄に戻して直せるように）。
+     * 取り下げた発言は AI 側の会話にだけ残っているかもしれないので、次の発言は新しい会話で送る（端末の直近のやりとりは引き継ぐ）。
+     */
+    fun cancelAndTakeBack(): String? {
+        cancel()
+        val list = _messages.value
+        val lastUser = list.indexOfLast { it.kind == "user" }
+        if (lastUser < 0) return null
+        // 最後の発言のあとに返答がもう出ていれば、取り下げない
+        if (list.drop(lastUser + 1).any { it.kind == "assistant" && !isInterim(list, it) }) return null
+        val text = list[lastUser].text
+        // 中止までに実行した連携の記録（予定を作った等）は残す
+        _messages.value = list.take(lastUser) + list.drop(lastUser + 1).filter { it.kind == "action" || (it.kind == "error" && it.text.startsWith("連携:")) }
+        val snapshot = _messages.value
+        val id = currentId
+        scope.launch {
+            if (id != null) withContext(saveDispatcher) { save(id, snapshot) }
+            quietNewConversation = true
+            runCatching { session().adapter.reset() }
+        }
+        return text
+    }
+
+    /** 連携・調べものの前の一言（あとに連携の記録が続く返答）か。 */
+    private fun isInterim(list: List<ChatMessage>, m: ChatMessage): Boolean {
+        val i = list.indexOf(m)
+        return i >= 0 && list.drop(i + 1).any { it.kind == "tool" }
+    }
+
+    /** 中止で発言を取り下げたあとの、新しい会話を始めた知らせは出さない。 */
+    @Volatile private var quietNewConversation = false
 
     fun stopSpeaking() = speech.stop()
 
@@ -163,7 +262,13 @@ class Assistant(
                 .filter { it.kind in setOf("user", "assistant", "report", "schedule", "tool") }
                 .takeLast(s.historyTurns * 3 + 1)
                 .map { Turn(if (it.kind == "user" || it.kind == "tool") "user" else "assistant", it.text) }
-            chatWithTools(ses.adapter, systemPrompt(mascot, ses.modules, s.allowActions, nativeSearch = ses.adapter.has(Capability.WEB_SEARCH)), turns, ses.modules, stateless = false, onDelta = onDelta) { step ->
+                .toMutableList()
+            // 日時・端末の状態は、最後の発言の先頭に付ける（指示を毎回同じにして、キャッシュで入力の料金を下げる）
+            val lastUser = turns.indexOfLast { it.role == "user" }
+            if (lastUser >= 0) turns[lastUser] = turns[lastUser].copy(text = situation() + "\n" + turns[lastUser].text)
+            chatWithTools(ses.adapter, systemPrompt(mascot, ses.modules, s.allowActions, nativeSearch = ses.adapter.has(Capability.WEB_SEARCH), volatileInPrompt = false), turns, ses.modules, stateless = false, onDelta = onDelta) { step ->
+                // 中止されたあとは、途中経過を会話に残さない
+                currentCoroutineContext().ensureActive()
                 // 連携・調べものの間は、途中まで表示した返答をいったん閉じて「考え中」に戻す
                 synchronized(live) { live.setLength(0) }
                 _streaming.value = null
@@ -177,18 +282,28 @@ class Assistant(
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
+            // 中止されたあとに通信が切れた失敗は、知らせない
+            currentCoroutineContext().ensureActive()
             post(ChatMessage("error", "応答の取得に失敗しました: ${e.message}"))
             MascotBus.bubble.tryEmit("ごめんなさい、うまく答えられませんでした…")
             null
         } finally {
-            MascotBus.thinking.value = false
-            _streaming.value = null
-            MascotBus.speaking.value = false
+            // 中止されたときの後片付けは cancel() が済ませている（次の応答が始まっていれば、その表示を消さない）
+            if (currentCoroutineContext().isActive) {
+                MascotBus.thinking.value = false
+                _streaming.value = null
+                MascotBus.speaking.value = false
+            }
         }
         reply ?: return
+        currentCoroutineContext().ensureActive()
         // OpenAI 側で会話を新しく始めたときは記録に残す（会話を覚えていないときの確認用）
         (ses.adapter as? io.github.sylphs74.pocketsecretary.core.adapter.OpenAiConversationAdapter)?.takeIf { it.startedNewConversation }?.let {
-            post(ChatMessage("action", "OpenAI 側で新しい会話を始めました（直近のやりとりを引き継ぎました）"))
+            if (quietNewConversation) quietNewConversation = false
+            else post(ChatMessage("action", "OpenAI 側で新しい会話を始めました（直近のやりとりを引き継ぎました）"))
+        }
+        (ses.adapter as? io.github.sylphs74.pocketsecretary.core.adapter.OpenAiConversationAdapter)?.takeIf { it.rotated }?.let {
+            post(ChatMessage("action", "OpenAI 側の会話が長くなったので、次の発言から新しい会話にします（利用料を抑えるため。直近のやりとりは引き継ぎます）"))
         }
 
         val (text, allActions) = DeviceActions.extract(reply.text)
@@ -301,7 +416,7 @@ class Assistant(
      * 届いた通知をポケットセクレタリーの口調で要約して報告する（吹き出しと会話履歴のみ。読み上げはしない）。
      */
     suspend fun report(pkg: String, appLabel: String, items: List<Pair<String, String>>, summarize: Boolean = true, quiet: Boolean = false) {
-        val ses = session()
+        val ses = backgroundSession()
         val mascot = ses.mascot
         val raw = items.joinToString("\n") { (t, x) -> "- " + listOf(t, x).filter { it.isNotBlank() }.joinToString("：").take(600) }
         val canSummarize = summarize && !quiet && CharacterModule.NOTIFY_SUMMARY in ses.modules
@@ -314,7 +429,9 @@ class Assistant(
                 appendLine("- 通知の本文をそのまま長く書き写さない。返事が必要そうなら最後に一言添える。")
                 appendLine("- 操作の指示（<<ACTION>>）は書かない。")
             }
-            ses.adapter.complete(instruction, listOf(Turn("user", "【${appLabel} の通知】\n$raw")), maxTokens = 400).text
+            kotlinx.coroutines.withContext(UsageTag("通知の要約")) {
+                ses.adapter.complete(instruction, listOf(Turn("user", "【${appLabel} の通知】\n$raw")), maxTokens = 400)
+            }.text
                 .let { DeviceActions.extract(it).first }
                 .ifBlank { null }
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -352,6 +469,9 @@ class Assistant(
         appendLine("- 要点を 2〜6 文程度にまとめる。スマホの操作の指示は書かない（外部サービスの連携 tool は使ってよい）。")
         appendLine("- 返答を空にしない。調べた結果、該当するもの（新着メール・予定・ニュースなど）が無かったときも「新着はありませんでした」のように必ず報告する。")
         appendLine("- 依頼に必要な連携が使えない（未設定・ログインが必要）ときは、確認できなかったことと、その理由・設定する場所を一言で報告する。")
+        appendLine("- 依頼を果たせなかった（連携が使えない・調べられなかった）ときは、返答の先頭に ${io.github.sylphs74.pocketsecretary.schedule.ScheduleRunner.INCOMPLETE} と付ける（次回の基準を前回の成功のままにするため）。")
+        appendLine("- 依頼の前に前回の実行・前回の成功の日時が書いてある。新着・変化の確認では、前回の成功より後のものだけを対象にする（メールなら受信日時で絞る）。前回の成功が無いときは直近 24 時間程度を対象にし、その旨を一言添える。")
+        appendLine("- 前回の結果と同じものは繰り返さない（変化が無ければ「前回から変化はありません」と報告する）。")
         if (CharacterModule.CONNECTORS in modules) connectors.unavailablePrompt().takeIf { it.isNotBlank() }?.let { appendLine(it) }
         val tools = if (CharacterModule.CONNECTORS in modules) connectors.prompt() else ""
         if (tools.isNotBlank()) {
@@ -360,7 +480,44 @@ class Assistant(
         }
     }
 
-    private fun systemPrompt(m: Mascot?, modules: Set<CharacterModule>, allowActions: Boolean, withContext: Boolean = true, nativeSearch: Boolean = false): String {
+    /**
+     * 自宅・勤務地（地域名と最寄り駅だけ）。場所を言わずに地域の情報（天気など）を聞かれたら、両方について答えてから、ほかの地域か確かめる。
+     */
+    private fun placesPrompt(ask: Boolean): String {
+        val c = (context.applicationContext as io.github.sylphs74.pocketsecretary.PocketSecretaryApp).container.commute.config.value
+        val home = c.homePlace?.area?.takeIf { it.isNotBlank() }
+        val work = c.workPlace?.area?.takeIf { it.isNotBlank() }
+        if (home == null && work == null) return ""
+        return buildString {
+            append("ユーザーの生活圏: ")
+            append(listOfNotNull(
+                home?.let { "自宅は$it" + (c.home?.name?.let { s -> "（最寄り駅 ${s}駅）" } ?: "") },
+                work?.let { "勤務地は$it" + (c.work?.name?.let { s -> "（最寄り駅 ${s}駅）" } ?: "") },
+            ).joinToString("、"))
+            appendLine()
+            append("天気・雨雲・気温・地域のニュース・近くのお店など、場所によって答えが変わることを、場所を言わずに聞かれたら、")
+            append(if (home != null && work != null) "自宅と勤務地の両方について" else "登録されている地域について")
+            appendLine(if (ask) "答えたうえで、最後に「ほかの地域ですか？」のように確かめる。場所を言われたときはその場所について答える。" else "答える。")
+        }
+    }
+
+    /** いまの日時と端末の状態（毎回変わるので、会話では指示ではなく発言の先頭に付ける）。 */
+    private fun situation(): String {
+        val now = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy年M月d日(E) H:mm", Locale.JAPANESE))
+        val d = MascotBus.snapshot.value
+        val state = buildList {
+            if (d.battery >= 0) add("バッテリー ${d.battery}%" + if (d.charging) "（充電中）" else "")
+            if (d.foregroundLabel.isNotBlank() && !d.onHome) add("直前に使っていたアプリ: ${d.foregroundLabel}")
+            add("ポケットセクレタリーの様子: ${MascotBus.mood.value.status.ifBlank { "待機中" }}")
+        }.joinToString(" / ")
+        return "（いまの状況：$now ／ $state）"
+    }
+
+    /**
+     * volatileInPrompt = false のとき、日時・端末の状態は指示に入れない（発言の先頭に付ける）。
+     * 指示を毎回同じにすると、OpenAI などがそれまでの会話をキャッシュでき、入力の料金が大きく下がるため。
+     */
+    private fun systemPrompt(m: Mascot?, modules: Set<CharacterModule>, allowActions: Boolean, withContext: Boolean = true, nativeSearch: Boolean = false, volatileInPrompt: Boolean = true): String {
         val name = m?.name ?: "Secretary"
         val persona = m?.persona?.ifBlank { null } ?: Mascot.DEFAULT_PERSONA
         val now = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy年M月d日(E) H:mm", Locale.JAPANESE))
@@ -374,8 +531,13 @@ class Assistant(
             appendLine("あなたは「$name」という、ユーザーの Android スマホに住んでいるポケットセクレタリー（秘書）です。")
             appendLine("ユーザーの秘書として、予定・メール・連絡先・タスク・調べものなどを手際よく手伝います。")
             appendLine("性格・話し方: $persona")
-            appendLine("現在日時: $now（学習時点ではなく、この日時を基準に考えてください）")
-            appendLine("端末の状態: $state")
+            if (volatileInPrompt) {
+                appendLine("現在日時: $now（学習時点ではなく、この日時を基準に考えてください）")
+                appendLine("端末の状態: $state")
+            } else {
+                appendLine("ユーザーの発言の先頭の「（いまの状況：…）」は、アプリが付けた現在日時と端末の状態（ユーザーが書いたものではない）。日時は学習時点ではなくこれを基準に考える。返答でこの書き方をまねしない。")
+            }
+            placesPrompt(ask = withContext).takeIf { it.isNotBlank() }?.let { appendLine(it) }
             appendLine()
             appendLine("返答のルール:")
             appendLine("- 日本語の話し言葉で、短く（基本 1〜4 文）。読み上げられる前提なので、Markdown の記号・表・箇条書き・絵文字・URL は本文に書かない。")
@@ -421,7 +583,7 @@ class Assistant(
             }
             if (allowActions && CharacterModule.SCHEDULE_CHAT in modules) {
                 appendLine()
-                append(ScheduleActions.prompt(schedules.list.value))
+                append(ScheduleActions.prompt(schedules.list.value, composition.connectors.list.value))
             }
             if (!device) {
                 appendLine("- スマホの操作はできません。頼まれたら、やり方を短く案内してください。")
@@ -491,6 +653,8 @@ class Assistant(
     }
 
     companion object {
+        /** 会話を全員で共有するときの会話の名前。 */
+        const val SHARED = "shared"
         private const val MAX = 200
         private const val MAX_TOOL_ROUNDS = 6
     }

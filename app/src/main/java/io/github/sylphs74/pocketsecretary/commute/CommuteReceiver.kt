@@ -23,9 +23,20 @@ class CommuteReceiver : BroadcastReceiver() {
         val data = when (intent.action) {
             ACTION_GEOFENCE -> {
                 val ev = GeofencingEvent.fromIntent(intent) ?: return
-                if (ev.hasError() || ev.geofenceTransition != Geofence.GEOFENCE_TRANSITION_ENTER) return
-                val id = ev.triggeringGeofences?.firstOrNull()?.requestId ?: return
-                workDataOf("kind" to "enter", "id" to id)
+                if (ev.hasError()) {
+                    // 位置情報がオフになった など（ジオフェンスは外れるので、次に開いたときに登録し直す）
+                    return
+                }
+                if (ev.geofenceTransition != Geofence.GEOFENCE_TRANSITION_ENTER) return
+                // 内側の輪（#core）は外側と同じ駅として扱う。いくつか同時に入ったら、自宅・職場を優先する
+                val ids = ev.triggeringGeofences.orEmpty().map { it.requestId.removeSuffix(CommuteGeofence.CORE) }.distinct()
+                val id = ids.firstOrNull { it == CommuteConfig.ID_HOME || it == CommuteConfig.ID_WORK } ?: ids.firstOrNull() ?: return
+                workDataOf("kind" to "enter", "id" to id, "src" to "ジオフェンス")
+            }
+            ACTION_LOCATION -> {
+                val loc = com.google.android.gms.location.LocationResult.extractResult(intent)?.lastLocation ?: return
+                val id = CommuteProximity.check(context, loc) ?: return
+                workDataOf("kind" to "enter", "id" to id, "src" to "位置")
             }
             ACTION_GOAL -> {
                 val from = intent.getStringExtra(EXTRA_FROM).orEmpty()
@@ -46,6 +57,7 @@ class CommuteReceiver : BroadcastReceiver() {
     companion object {
         const val ACTION_GEOFENCE = "io.github.sylphs74.pocketsecretary.commute.GEOFENCE"
         const val ACTION_GOAL = "io.github.sylphs74.pocketsecretary.commute.GOAL"
+        const val ACTION_LOCATION = "io.github.sylphs74.pocketsecretary.commute.LOCATION"
         const val EXTRA_FROM = "from"
         const val EXTRA_GOAL = "goal"
         const val EXTRA_INPUT = "destination"
@@ -57,7 +69,7 @@ class CommuteWorker(context: Context, params: WorkerParameters) : CoroutineWorke
     override suspend fun doWork(): Result {
         val planner = (applicationContext as PocketSecretaryApp).container.commutePlanner
         when (inputData.getString("kind")) {
-            "enter" -> inputData.getString("id")?.let { planner.onEnter(it) }
+            "enter" -> inputData.getString("id")?.let { planner.onEnter(it, inputData.getString("src").orEmpty()) }
             "goal" -> planner.changeGoal(inputData.getString("from").orEmpty(), inputData.getString("goal").orEmpty())
         }
         return Result.success()
@@ -70,5 +82,35 @@ class CommuteWorker(context: Context, params: WorkerParameters) : CoroutineWorke
             .setContentTitle("通勤ルートを調べています")
             .build()
         return ForegroundInfo(CommutePlanner.NOTIFICATION_ID + 1, n)
+    }
+}
+
+/** 位置の確認（併用）：受け取った位置と各駅の距離を測り、範囲の外から中に入った駅を返す。 */
+object CommuteProximity {
+    fun check(context: Context, loc: android.location.Location): String? {
+        val store = (context.applicationContext as PocketSecretaryApp).container.commute
+        val cfg = store.config.value
+        if (!cfg.enabled || !cfg.locationAssist) return null
+        // 精度が悪すぎる位置は使わない（範囲より大きくぶれる）
+        if (loc.hasAccuracy() && loc.accuracy > cfg.radiusM * 1.5f) return null
+        var entered: String? = null
+        for ((id, s) in cfg.watched()) {
+            val d = FloatArray(1)
+            android.location.Location.distanceBetween(loc.latitude, loc.longitude, s.lat, s.lon, d)
+            val radius = cfg.radiusM.toFloat()
+            // 出入りの境目でぶれて何度も入ったことにならないよう、出たとみなすのは少し離れてから
+            val was = store.inside(id)
+            val now = when {
+                d[0] <= radius -> true
+                d[0] > radius + 100f -> false
+                else -> was ?: false
+            }
+            if (was != now) store.setInside(id, now)
+            // 外 → 中（初めて測ったときに中にいたら、入ったとはみなさない）
+            if (was == false && now) {
+                if (entered == null || id == CommuteConfig.ID_HOME || id == CommuteConfig.ID_WORK) entered = id
+            }
+        }
+        return entered
     }
 }

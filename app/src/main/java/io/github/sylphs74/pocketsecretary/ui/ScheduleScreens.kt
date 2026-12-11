@@ -212,7 +212,7 @@ fun ScheduleEditorScreen(vm: SettingsViewModel, id: String, onBack: () -> Unit) 
                         )
                     }
                     item {
-                        Text("使う AI（最新の情報なら Perplexity がおすすめ）", Modifier.padding(16.dp, 8.dp, 16.dp, 0.dp), style = MaterialTheme.typography.labelMedium)
+                        Text("使う AI", Modifier.padding(16.dp, 8.dp, 16.dp, 0.dp), style = MaterialTheme.typography.labelMedium)
                         FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             FilterChip(selected = d.provider.isBlank(), onClick = { d = d.copy(provider = "") }, label = { Text("会話と同じ") })
                             // 定期実行で使う AI 接続コネクター（以前の版の会社名で保存したものも同じものとして選ばれる）
@@ -222,6 +222,30 @@ fun ScheduleEditorScreen(vm: SettingsViewModel, id: String, onBack: () -> Unit) 
                                 FilterChip(selected = selected, onClick = { d = d.copy(provider = def.id) }, label = { Text(def.name) })
                             }
                         }
+                    }
+                    item {
+                        // モデル：空ならその AI の既定（会話と同じ AI なら、裏方のモデル→会話のモデル）
+                        val settings by vm.settings.collectAsStateWithLifecycle()
+                        val st = settings
+                        val comp = vm.c.composition
+                        val mascot = st?.let { vm.c.mascots.active(it.activeMascotId) }
+                        val explicitId = d.provider.takeIf { it.isNotBlank() }?.let { io.github.sylphs74.pocketsecretary.core.connector.AiConnectorRegistry.BY_PROVIDER[it] ?: it }
+                        val conn = st?.let { comp.connectionOf(mascot, it) }
+                        val def = (explicitId ?: conn?.connector)?.let { comp.connectors.get(it) }
+                        val fallback = when {
+                            st == null || def == null -> ""
+                            explicitId != null -> comp.defaultModel(def, st)
+                            else -> conn?.backgroundModel?.trim()?.ifBlank { null } ?: comp.modelOf(conn!!, st)
+                        }
+                        OutlinedTextField(
+                            d.model, { d = d.copy(model = it.trim()) },
+                            label = { Text("モデル") },
+                            placeholder = { Text(fallback.ifBlank { "既定のモデル" }) },
+                            supportingText = { Text(if (fallback.isBlank()) "空なら既定のモデル" else "空なら $fallback") },
+                            singleLine = true,
+                            trailingIcon = { if (def != null) ModelListButton(vm, def, mascot) { d = d.copy(model = it) } },
+                            modifier = Modifier.fillMaxWidth().padding(16.dp, 4.dp),
+                        )
                     }
                 }
                 ScheduleKind.REMINDER -> item {
@@ -337,7 +361,7 @@ fun ScheduleEditorScreen(vm: SettingsViewModel, id: String, onBack: () -> Unit) 
                         scope.launch {
                             val r = vm.c.scheduleRunner.run(draft())
                             running = false
-                            snackbar.showSnackbar(r.take(120))
+                            snackbar.showSnackbar(r.text.take(120))
                         }
                     }, enabled = !running) { Text("今すぐ試す") }
                     if (running) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)

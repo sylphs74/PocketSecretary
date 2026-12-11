@@ -11,6 +11,7 @@ import org.json.JSONObject
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
@@ -60,6 +61,7 @@ class OpenAiConversationAdapter(
 
     override suspend fun send(system: String, turns: List<Turn>, maxTokens: Int): ChatReply {
         requireKey(apiKey, label)
+        rotated = false
         // 末尾の、まだ AI 側に無い発言（最後の返答より後の user 発言）だけを送る
         val pending = turns.takeLastWhile { it.role == "user" }.ifEmpty { turns.takeLast(1) }
         startedNewConversation = false
@@ -78,9 +80,22 @@ class OpenAiConversationAdapter(
     override suspend fun sendStreaming(system: String, turns: List<Turn>, onDelta: (String) -> Unit): ChatReply {
         if (!streaming) return send(system, turns)
         requireKey(apiKey, label)
+        rotated = false
         val pending = turns.takeLastWhile { it.role == "user" }.ifEmpty { turns.takeLast(1) }
         startedNewConversation = false
-        refs.get(characterId, connector)?.let { existing -> stream(system, pending, existing, onDelta)?.let { return it } }
+        refs.get(characterId, connector)?.let { existing ->
+            // 前の応答が片付くまで、少し待って 2 回まで頼み直す
+            var tries = 0
+            while (true) {
+                try {
+                    stream(system, pending, existing, onDelta)?.let { return it }
+                    break
+                } catch (e: ConversationBusy) {
+                    if (++tries > 2) throw IOException("前の応答の片付けが終わっていません。少し待ってから送り直してください")
+                    kotlinx.coroutines.delay(2_500L * tries)
+                }
+            }
+        }
         // 会話がまだ無い・見つからないときは、新しい会話に直近のやりとりを一緒に送る
         val conv = create()
         startedNewConversation = true
@@ -96,9 +111,19 @@ class OpenAiConversationAdapter(
             .header("Accept", "text/event-stream")
             .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
-        Http.client.newCall(req).execute().use { res ->
-            if (res.code == 404) return@withContext null
-            if (!res.isSuccessful) throw IOException(Http.errorMessage(res.code, res.body?.string().orEmpty()))
+        val call = Http.client.newCall(req)
+        // 中止されたら通信ごと切る（読みかけの返答を待ち続けない。OpenAI 側の生成も止まる）。
+        // 読み取りは止まらずに待つ処理なので、別の見張りが中止に気づいて通信を切る
+        kotlinx.coroutines.coroutineScope {
+        val watcher = launch { try { kotlinx.coroutines.awaitCancellation() } finally { runCatching { call.cancel() } } }
+        try { call.execute().use { res ->
+            if (res.code == 404) return@coroutineScope null
+            if (!res.isSuccessful) {
+                val err = res.body?.string().orEmpty()
+                // 中止した前の応答が、OpenAI 側でまだ片付いていない（同じ会話に重ねて頼めない）
+                if (res.code in setOf(400, 409, 423) && Regex("(?i)(in progress|locked|another|currently)").containsMatchIn(err)) throw ConversationBusy(err)
+                throw IOException(Http.errorMessage(res.code, err))
+            }
             val src = res.body?.source() ?: throw IOException("応答がありません")
             val text = StringBuilder()
             var final: ChatReply? = null
@@ -120,6 +145,9 @@ class OpenAiConversationAdapter(
                 }
             }
             final ?: if (text.isNotBlank()) Citations.clean(ChatReply(text.toString().trim())) else throw IOException("応答が空です")
+        } } finally {
+            watcher.cancel()
+        }
         }
     }
 
@@ -131,6 +159,11 @@ class OpenAiConversationAdapter(
     }
 
     override suspend fun reset() = refs.remove(characterId, connector)
+
+    companion object {
+        /** 新しい会話にする入力の大きさ（トークン）。 */
+        const val ROTATE_TOKENS = 24_000
+    }
 
     /** 確認用：OpenAI 側の会話の ID と、保存されている項目の数（100 件以上は「100+」）。 */
     suspend fun inspect(): Pair<String?, String> {
@@ -170,12 +203,30 @@ class OpenAiConversationAdapter(
         }
     }
 
-    private fun parse(res: Http.Raw): ChatReply {
+    private suspend fun parse(res: Http.Raw): ChatReply {
         if (!res.ok) throw IOException(Http.errorMessage(res.code, res.text))
         return parseResponse(JSONObject(res.text))
     }
 
-    private fun parseResponse(o: JSONObject): ChatReply {
+    /**
+     * OpenAI 側の会話は、発言のたびにそれまでのやりとり全部が入力として数えられ、長くなるほど高くつく。
+     * 1 回の入力がこの大きさ（トークン）を超えたら、次の発言からは新しい会話にする（直近のやりとりだけを引き継ぐ）。
+     */
+    private fun checkSize(o: JSONObject) {
+        val input = o.optJSONObject("usage")?.optInt("input_tokens", 0) ?: 0
+        if (input > ROTATE_TOKENS) {
+            refs.remove(characterId, connector)
+            rotated = true
+        }
+    }
+
+    /** 直前の返答のあと、会話が長くなったので次から新しい会話にする。 */
+    var rotated = false
+        private set
+
+    private suspend fun parseResponse(o: JSONObject): ChatReply {
+        runCatching { checkSize(o) }
+        io.github.sylphs74.pocketsecretary.llm.UsageMeter.record(model, o)
         val text = StringBuilder()
         val sources = ArrayList<Source>()
         val output = o.optJSONArray("output") ?: JSONArray()
@@ -200,3 +251,6 @@ class OpenAiConversationAdapter(
         return Citations.clean(ChatReply(text.toString().trim(), sources.distinctBy { it.url }))
     }
 }
+
+/** 同じ会話で前の応答がまだ終わっていない。 */
+private class ConversationBusy(message: String) : IOException(message)

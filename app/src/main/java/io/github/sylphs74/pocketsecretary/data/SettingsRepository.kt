@@ -26,6 +26,7 @@ class SettingsRepository(private val context: Context) {
         val customBaseUrl = stringPreferencesKey("custom_base_url")
         val allowActions = booleanPreferencesKey("allow_actions")
         val historyTurns = intPreferencesKey("history_turns")
+        val sharedHistory = booleanPreferencesKey("shared_history")
         val imageProvider = stringPreferencesKey("image_provider")
         val openAiImageModel = stringPreferencesKey("openai_image_model")
         val geminiImageModel = stringPreferencesKey("gemini_image_model")
@@ -137,6 +138,7 @@ class SettingsRepository(private val context: Context) {
             customBaseUrl = p[K.customBaseUrl] ?: d.customBaseUrl,
             allowActions = p[K.allowActions] ?: d.allowActions,
             historyTurns = p[K.historyTurns] ?: d.historyTurns,
+            sharedHistory = p[K.sharedHistory] ?: d.sharedHistory,
             imageProvider = p.enum(K.imageProvider, d.imageProvider),
             openAiImageModel = p[K.openAiImageModel] ?: d.openAiImageModel,
             geminiImageModel = p[K.geminiImageModel] ?: d.geminiImageModel,
@@ -191,6 +193,7 @@ class SettingsRepository(private val context: Context) {
         p[K.customBaseUrl] = s.customBaseUrl
         p[K.allowActions] = s.allowActions
         p[K.historyTurns] = s.historyTurns
+        p[K.sharedHistory] = s.sharedHistory
         p[K.imageProvider] = s.imageProvider.name
         p[K.openAiImageModel] = s.openAiImageModel
         p[K.geminiImageModel] = s.geminiImageModel

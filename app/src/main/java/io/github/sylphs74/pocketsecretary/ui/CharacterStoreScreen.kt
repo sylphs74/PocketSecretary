@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -63,6 +64,7 @@ fun CharacterStoreScreen(vm: SettingsViewModel, onCreated: (String) -> Unit, onB
     val results by vm.storeResults.collectAsStateWithLifecycle()
     val loading by vm.storeLoading.collectAsStateWithLifecycle()
     val importing by vm.storeImporting.collectAsStateWithLifecycle()
+    val hasMore by vm.storeHasMore.collectAsStateWithLifecycle()
     val msg by vm.message.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(msg) { msg?.let { snackbar.showSnackbar(it); vm.message.value = null } }
@@ -76,7 +78,7 @@ fun CharacterStoreScreen(vm: SettingsViewModel, onCreated: (String) -> Unit, onB
             title = { Text("この画像から作りますか？") },
             text = {
                 Column {
-                    NetImage(vm, item.thumbnail, Modifier.fillMaxWidth().aspectRatio(1f), ContentScale.Fit)
+                    NetImage(vm, item, Modifier.fillMaxWidth().aspectRatio(1f), ContentScale.Fit)
                     Text(item.credit, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
                     Text(
                         "取り込んだあと、AI で全身とポーズを作るか、画像をそのまま使うかを選べます。",
@@ -126,7 +128,7 @@ fun CharacterStoreScreen(vm: SettingsViewModel, onCreated: (String) -> Unit, onB
             items(results, key = { it.id }) { item ->
                 Card(Modifier.fillMaxWidth().clickable(enabled = importing == null) { picked = item }) {
                     Box(Modifier.fillMaxWidth().aspectRatio(1f).background(MaterialTheme.colorScheme.surfaceVariant)) {
-                        NetImage(vm, item.thumbnail, Modifier.fillMaxSize(), ContentScale.Crop)
+                        NetImage(vm, item, Modifier.fillMaxSize(), ContentScale.Crop)
                         if (importing == item.id) CircularProgressIndicator(Modifier.align(Alignment.Center))
                     }
                     Text(
@@ -146,6 +148,13 @@ fun CharacterStoreScreen(vm: SettingsViewModel, onCreated: (String) -> Unit, onB
                     )
                 }
             }
+            if (hasMore && results.isNotEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        TextButton(onClick = { vm.searchStore(query, more = true) }, enabled = !loading) { Text("もっと見る") }
+                    }
+                }
+            }
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Text(
                     "画像は各サイト（Wikimedia Commons など）から直接取り込みます。CC0・パブリックドメインの画像は出典の表示が不要ですが、どこから来た画像かはポケットセクレタリーの画面に残します。",
@@ -160,21 +169,37 @@ fun CharacterStoreScreen(vm: SettingsViewModel, onCreated: (String) -> Unit, onB
 
 private val thumbCache = LruCache<String, ImageBitmap>(80)
 
-/** ネットの画像（一覧のサムネイル）。読み込めなければ何も出さない。 */
+/** ネットの画像（一覧のサムネイル）。サムネイルを作れないサイトの画像は、元の画像を縮めて出す。どちらも読めなければその旨を出す。 */
 @Composable
-private fun NetImage(vm: SettingsViewModel, url: String, modifier: Modifier, scale: ContentScale) {
-    val bmp by produceState(thumbCache.get(url), url) {
+private fun NetImage(vm: SettingsViewModel, item: StoreItem, modifier: Modifier, scale: ContentScale) {
+    val key = item.id
+    var failed by remember(key) { mutableStateOf(false) }
+    val bmp by produceState(thumbCache.get(key), key) {
         if (value != null) return@produceState
-        value = runCatching {
-            val bytes = vm.c.store.thumbnail(url)
-            withContext(Dispatchers.Default) {
-                val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
-                var sample = 1
-                while (o.outWidth / (sample * 2) >= 400 && o.outHeight / (sample * 2) >= 400) sample *= 2
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
+        for (url in listOf(item.thumbnail, item.url).distinct()) {
+            val b = runCatching {
+                val bytes = vm.c.store.thumbnail(url)
+                withContext(Dispatchers.Default) {
+                    val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
+                    var sample = 1
+                    while (o.outWidth / (sample * 2) >= 400 && o.outHeight / (sample * 2) >= 400) sample *= 2
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
+                }
+            }.getOrNull()
+            if (b != null) {
+                thumbCache.put(key, b)
+                value = b
+                return@produceState
             }
-        }.getOrNull()?.also { thumbCache.put(url, it) }
+        }
+        failed = true
     }
-    bmp?.let { Image(it, contentDescription = null, modifier = modifier, contentScale = scale) }
+    when {
+        bmp != null -> Image(bmp!!, contentDescription = null, modifier = modifier, contentScale = scale)
+        failed -> Box(modifier, contentAlignment = Alignment.Center) {
+            Text("画像を読めませんでした", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        else -> Box(modifier, contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp) }
+    }
 }

@@ -12,6 +12,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -194,6 +195,8 @@ fun SecretaryTheme(
         dark -> (darkTones[palette] ?: darkTones.getValue(Palette.AI)).dark(pureBlack)
         else -> (lightTones[palette] ?: lightTones.getValue(Palette.AI)).light()
     }
+    // 服の色をテーマに合わせる設定のポケットセクレタリーのため、テーマの色を知らせる
+    androidx.compose.runtime.SideEffect { io.github.sylphs74.pocketsecretary.mascot.OutfitTint.publish(scheme.primary.toArgb()) }
     androidx.compose.runtime.CompositionLocalProvider(LocalChatStyle provides chat) {
         MaterialTheme(colorScheme = scheme, typography = Typography().withFamily(uiFont), content = content)
     }

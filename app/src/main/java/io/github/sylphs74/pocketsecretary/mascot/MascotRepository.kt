@@ -67,6 +67,8 @@ data class Mascot(
     val connection: ConnectionConfig? = null,
     /** 無効にした機能（CharacterModule.key）。既定はすべて有効。 */
     val disabledModules: Set<String> = emptySet(),
+    /** 服の色をアプリのテーマの色に合わせる（服の範囲を作った画像だけ）。 */
+    val outfitTheme: Boolean = false,
 ) {
     fun moduleOn(m: CharacterModule) = m.key !in disabledModules
 
@@ -132,6 +134,7 @@ class MascotRepository(private val context: Context) {
             fullBody = meta.optBoolean("fullBody", true),
             chibi = meta.optBoolean("chibi", false),
             transparent = meta.optBoolean("transparent", true),
+            outfitTheme = meta.optBoolean("outfitTheme", false),
             extra = meta.optString("extra"),
             version = meta.optLong("version"),
             dir = dir,
@@ -150,6 +153,7 @@ class MascotRepository(private val context: Context) {
             .put("fullBody", m.fullBody)
             .put("chibi", m.chibi)
             .put("transparent", m.transparent)
+            .put("outfitTheme", m.outfitTheme)
             .put("extra", m.extra)
             .put("version", m.version)
         m.connection?.let { meta.put("connection", it.toJson()) }
@@ -202,6 +206,8 @@ class MascotRepository(private val context: Context) {
     suspend fun saveImage(id: String, file: (Mascot) -> File, bmp: Bitmap) = withContext(Dispatchers.IO) {
         val m = get(id) ?: return@withContext
         Imaging.savePng(bmp, file(m))
+        // 画像が変わったら、服の範囲は作り直す
+        OutfitTint.maskFile(file(m)).delete()
         writeMeta(m.copy(version = System.currentTimeMillis()))
         evict(m)
         refresh()
@@ -211,6 +217,7 @@ class MascotRepository(private val context: Context) {
         val m = get(id) ?: return@withContext
         file(m).delete()
         Skeleton.fileFor(file(m)).delete()
+        OutfitTint.maskFile(file(m)).delete()
         writeMeta(m.copy(version = System.currentTimeMillis()))
         evict(m)
         refresh()
@@ -236,9 +243,15 @@ class MascotRepository(private val context: Context) {
     /** 表示用ビットマップ（maxHeight に縮小、キャッシュあり）。 */
     fun bitmap(m: Mascot, pose: Pose, maxHeight: Int): Bitmap? {
         val f = m.imageFor(pose) ?: return null
-        val key = "${m.id}/${f.name}/${m.version}/$maxHeight"
+        // 服の色をテーマに合わせるときは、服の範囲があればテーマの色に塗り直す
+        val mask = OutfitTint.maskFile(f).takeIf { m.outfitTheme && it.isFile }
+        val tint = if (mask != null) OutfitTint.color.value else 0
+        val key = "${m.id}/${f.name}/${m.version}/$maxHeight/$tint/${mask?.lastModified() ?: 0}"
         cache.get(key)?.let { return it }
-        val bmp = Imaging.decodeFile(f, maxHeight) ?: return null
+        val decoded = Imaging.decodeFile(f, maxHeight) ?: return null
+        val bmp = if (mask != null && tint != 0) {
+            Imaging.decodeFile(mask, maxHeight)?.let { runCatching { OutfitTint.recolor(decoded, it, tint) }.getOrNull() } ?: decoded
+        } else decoded
         cache.put(key, bmp)
         return bmp
     }
@@ -256,6 +269,19 @@ class MascotRepository(private val context: Context) {
             skeletons[key] = s
         }
         return s
+    }
+
+    /** 服の範囲をまだ作っていない画像（全身画像とポーズ画像）。 */
+    fun imagesWithoutOutfitMask(m: Mascot): List<File> =
+        // 全身画像がまだ無いうちは、元画像をそのまま表示しているので元画像も
+        (listOf(m.baseFile, m.sourceFile).take(if (m.baseFile.isFile) 1 else 2) + Pose.entries.map { m.poseFile(it) })
+            .filter { it.isFile && !OutfitTint.maskFile(it).isFile }
+
+    /** 服の範囲を保存する（表示用の画像は作り直す）。 */
+    fun saveOutfitMask(m: Mascot, image: File, mask: Bitmap) {
+        Imaging.savePng(mask, OutfitTint.maskFile(image))
+        evict(m)
+        rigVersion.value++
     }
 
     /** 骨格をまだ調べていない画像（全身画像とポーズ画像）。 */

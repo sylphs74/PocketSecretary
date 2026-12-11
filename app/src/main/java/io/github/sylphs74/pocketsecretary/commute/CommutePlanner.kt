@@ -34,12 +34,12 @@ class CommutePlanner(private val context: Context) {
     private val lock = Mutex()
 
     /** 駅（ジオフェンスの id）に近づいた。 */
-    suspend fun onEnter(id: String) {
+    suspend fun onEnter(id: String, src: String = "") {
         val cfg = store.config.value
         if (!cfg.enabled) return
         val station = cfg.watched()[id] ?: return
         val now = System.currentTimeMillis()
-        // 同じ駅では 20 分に 1 回まで
+        // 同じ駅では 20 分に 1 回まで（外側と内側の輪の両方で知らされても 1 回だけ）
         if (now - store.lastAlert(id) < 20 * 60_000L) return
         store.setLastAlert(id, now)
         val trip = store.trip
@@ -71,6 +71,7 @@ class CommutePlanner(private val context: Context) {
                 if (trip.changesAt(station.name) == false) return
                 plan(station.name, trip.goal, ask = false)
             }
+            else -> Unit
         }
     }
 
@@ -124,13 +125,24 @@ class CommutePlanner(private val context: Context) {
             appendLine("【通勤ルートの案内】現在 $time")
             appendLine("いまいる駅: ${from}駅（ここから乗る）")
             appendLine("ゴール: ${goal}駅")
-            if (transfers.isNotEmpty()) appendLine("ユーザーがふだん使う乗換駅: ${transfers.joinToString("・") { "${it}駅" }}（合っていれば優先する）")
+            if (transfers.isNotEmpty()) appendLine("ユーザーがふだん使う乗換駅: ${transfers.joinToString("・") { "${it}駅" }}")
             if (official.isNotBlank()) appendLine(official)
             appendLine()
             appendLine("これから${from}駅で乗れる列車のうち、運行情報（遅延・運休・見合わせ）を踏まえて${goal}駅に最も早く着くルートを調べてください。")
             // 毎回同じサイトで調べて、案内の形をそろえる
             appendLine("乗換案内は必ず「${site.label}」（${site.domain}）の検索結果のページで調べる。ほかの乗換案内のサイトは使わない:")
             appendLine(site.url(from, goal, now))
+            if (transfers.isNotEmpty() && cfg.gainMinutes > 0) {
+                // ふだんの乗換駅を経由するルートを基本にし、経由しないルートは十分に早いときだけ選ぶ
+                if (site.supportsVia) {
+                    appendLine("ふだんの乗換駅を経由する検索結果:")
+                    transfers.forEach { appendLine(site.url(from, goal, now, via = listOf(it))) }
+                }
+                appendLine(
+                    "ルートの選び方：ふだんの乗換駅（${transfers.joinToString("・") { "${it}駅" }}）を経由するルート（そこで乗り換える・直通運転で通り抜ける）を基本にする。" +
+                        "経由しないルートを選ぶのは、経由するルートより${cfg.gainMinutes}分以上早く${goal}駅に着く場合だけにする（運行情報で経由するルートが遅れている・止まっている場合も含めて比べる）。",
+                )
+            }
             appendLine("運行情報も「${site.label}」の運行情報（${site.diaInfo}）で調べる。公式データ（上）があればそれを優先する。")
             appendLine("出典やサイト名は本文に書かない。")
             appendLine("答えは次の形だけで書く（前置きは不要。時刻は 24 時間制 H:MM）:")
@@ -139,21 +151,22 @@ class CommutePlanner(private val context: Context) {
             appendLine("乗換には、列車を降りて乗り換える駅だけを書く。直通運転などで同じ列車のまま通り過ぎる駅（ふだん使う乗換駅でも）は書かない。")
             appendLine("到着：${goal}駅 H:MM 着")
             appendLine("運行情報：（使う路線に遅延・運休があれば路線名と内容。無ければ「平常どおり」）")
+            if (transfers.isNotEmpty() && cfg.gainMinutes > 0) appendLine("経由：（ふだんの乗換駅を経由しないルートを選んだときだけ、「ふだんの乗換駅より○分早い」と書く。経由するときはこの行を書かない）")
             appendLine("ひとこと：（キャラクターの口調で 1 文）")
             appendLine("分からない時刻は推測せず「不明」と書く。")
         }
         val assistant = app.container.assistant
-        val ses = assistant.session()
+        val ses = assistant.backgroundSession()
         val adapter = ses.adapter
         if (!adapter.has(Capability.NATIVE_MESSAGES)) throw IllegalStateException("接続先（${adapter.label}）では調べられません")
         val modules = ses.modules.filter { adapter.has(it.requires) }.toSet()
-        val reply = assistant.chatWithTools(
+        val reply = kotlinx.coroutines.withContext(io.github.sylphs74.pocketsecretary.llm.UsageTag("通勤")) { assistant.chatWithTools(
             adapter,
             assistant.schedulePrompt(ses.mascot, modules, nativeSearch = adapter.has(Capability.WEB_SEARCH)),
             listOf(Turn("user", ask)),
             modules,
             stateless = true,
-        )
+        ) }
         return DeviceActions.extract(reply.text).first.trim().ifBlank { "ルートを調べられませんでした（AI の返答が空）" }
     }
 

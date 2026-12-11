@@ -35,35 +35,52 @@ class ScheduleRunner(
     private val mascots: MascotRepository,
     private val assistant: Assistant,
 ) {
-    /** 実行して結果の文を返す。 */
-    suspend fun run(s: Schedule): String {
+    /** 実行の結果。ok は依頼を果たせたか（エラーや「確認できなかった」は false）。 */
+    data class Outcome(val text: String, val ok: Boolean)
+
+    /** 実行して結果を返す。 */
+    suspend fun run(s: Schedule): Outcome {
         var sources = emptyList<Source>()
+        var ok = true
         val text = try {
             when (s.kind) {
                 ScheduleKind.REMINDER -> s.content.ifBlank { "「${s.title}」の時間です" }
                 ScheduleKind.AI -> {
-                    val ses = assistant.session()
+                    val ses = assistant.backgroundSession()
                     val st = ses.settings
                     // 定期実行で AI（コネクター）を明示的に指定していればそれを、なければ常駐中のキャラクターの接続先を使う（失敗しても切り替えない）
                     // 以前の版は会社（Provider）の名前で覚えていたので、コネクターの id に読み替える
                     val explicitId = s.provider.takeIf { it.isNotBlank() }?.let { io.github.sylphs74.pocketsecretary.core.connector.AiConnectorRegistry.BY_PROVIDER[it] ?: it }
                     val composition = (context.applicationContext as io.github.sylphs74.pocketsecretary.PocketSecretaryApp).container.composition
-                    val adapter = explicitId?.let { composition.connectors.get(it) }?.let { composition.build(it, ses.mascot, st) } ?: ses.adapter
+                    // モデルの指定があればそのモデルで（AI が会話と同じなら、会話の接続先のモデルだけを変える）
+                    val explicitModel = s.model.trim()
+                    val def = (explicitId ?: composition.connectionOf(ses.mascot, st).connector.takeIf { explicitModel.isNotEmpty() })
+                        ?.let { composition.connectors.get(it) }
+                    val web = ses.mascot?.moduleOn(io.github.sylphs74.pocketsecretary.core.character.CharacterModule.WEB_RESEARCH) ?: true
+                    val adapter = def?.let {
+                        if (explicitModel.isNotEmpty()) composition.build(it, ses.mascot, st, explicitModel, useWebSearch = web)
+                        else composition.build(it, ses.mascot, st, useWebSearch = web)
+                    } ?: ses.adapter
                     if (!adapter.has(Capability.NATIVE_MESSAGES)) {
                         error("接続先（${adapter.label}）では AI への質問の定期実行は使えません。定期実行の設定で AI を指定してください")
                     }
                     val modules = ses.modules.filter { adapter.has(it.requires) }.toSet()
                     val now = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy年M月d日(E) H:mm", Locale.JAPANESE))
                     // 外部サービスの連携（メールの確認など）も使える
-                    val reply = assistant.chatWithTools(
+                    val reply = kotlinx.coroutines.withContext(io.github.sylphs74.pocketsecretary.llm.UsageTag("定期実行")) { assistant.chatWithTools(
                         adapter,
                         assistant.schedulePrompt(ses.mascot, modules, nativeSearch = adapter.has(Capability.WEB_SEARCH)),
-                        listOf(Turn("user", "【定期実行「${s.title}」 $now】\n${s.content}")),
+                        listOf(Turn("user", "【定期実行「${s.title}」 $now】\n${s.historyNote()}\n\n${s.content}")),
                         modules,
                         stateless = true,
-                    )
+                    ) }
                     sources = reply.sources
-                    DeviceActions.extract(reply.text).first.ifBlank { "AI から結果の報告がありませんでした（もう一度実行するか、依頼の文を見直してください）" }
+                    val body = DeviceActions.extract(reply.text).first.trim()
+                    when {
+                        body.isBlank() -> { ok = false; "AI から結果の報告がありませんでした（もう一度実行するか、依頼の文を見直してください）" }
+                        body.startsWith(INCOMPLETE) -> { ok = false; body.removePrefix(INCOMPLETE).trim() }
+                        else -> body
+                    }
                 }
                 ScheduleKind.ACTION -> {
                     val a = runCatching { JSONObject(s.action) }.getOrNull() ?: error("操作の内容が読めません")
@@ -74,11 +91,12 @@ class ScheduleRunner(
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
+            ok = false
             "定期実行「${s.title}」に失敗しました: ${e.message}"
         }
         withContext(Dispatchers.Main) { assistant.postScheduleResult(s.title, text, sources) }
         notifyIfHidden(s, text)
-        return text
+        return Outcome(text, ok)
     }
 
     private fun notifyIfHidden(s: Schedule, text: String) {
@@ -107,5 +125,7 @@ class ScheduleRunner(
 
     companion object {
         private const val CHANNEL = "schedule"
+        /** 依頼を果たせなかったとき AI が返答の先頭に付ける印（Assistant.schedulePrompt と合わせる）。 */
+        const val INCOMPLETE = "[未完了]"
     }
 }

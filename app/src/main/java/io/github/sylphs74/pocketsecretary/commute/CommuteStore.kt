@@ -26,13 +26,41 @@ data class Station(val name: String, val lat: Double = Double.NaN, val lon: Doub
 }
 
 /** 通勤の設定（自宅・職場の最寄り駅、乗換駅、公共交通オープンデータのキー）。 */
+/**
+ * 自宅・勤務地。address は利用者が入れた住所や地名、area は地域（都道府県・市区町村・町名まで。番地は含めない）。
+ * AI には area だけを伝える（天気など地域で答えが変わることに使う）。
+ */
+data class Place(val address: String, val area: String, val lat: Double, val lon: Double) {
+    fun toJson(): JSONObject = JSONObject().put("address", address).put("area", area).put("lat", lat).put("lon", lon)
+
+    companion object {
+        fun from(o: JSONObject?): Place? {
+            o ?: return null
+            val lat = o.optDouble("lat", Double.NaN)
+            val lon = o.optDouble("lon", Double.NaN)
+            if (lat.isNaN() || lon.isNaN()) return null
+            return Place(o.optString("address"), o.optString("area"), lat, lon)
+        }
+    }
+}
+
 data class CommuteConfig(
     val enabled: Boolean = false,
+    /** 自宅・勤務地（最寄り駅を近くから探す・地域の情報を答えるのに使う）。 */
+    val homePlace: Place? = null,
+    val workPlace: Place? = null,
     val home: Station? = null,
     val work: Station? = null,
     val transfers: List<Station> = emptyList(),
     /** 駅に近づいたとみなす距離（m）。 */
     val radiusM: Int = 300,
+    /**
+     * 位置の確認を併用する：端末のジオフェンスに加えて、数分ごとに大まかな位置（Wi-Fi・基地局）を受け取り、駅との距離を自分で測る。
+     * ジオフェンスの知らせが来ない・遅れる端末でも気づけるようにする（電池は少し多く使う）。
+     */
+    val locationAssist: Boolean = true,
+    /** ふだんの乗換駅を経由しないルートを選ぶのは、この分数以上早く着くときだけ（0 なら、いちばん早いルート）。 */
+    val gainMinutes: Int = 5,
 ) {
     /** 位置が分かっていて、近づいたことを検知できる駅（id → 駅）。 */
     fun watched(): Map<String, Station> = buildMap {
@@ -57,13 +85,18 @@ enum class TransitSite(val label: String, val domain: String, val diaInfo: Strin
     JORUDAN("ジョルダン乗換案内", "www.jorudan.co.jp", "https://www.jorudan.co.jp/unk/"),
     ;
 
-    fun url(from: String, to: String, t: java.time.LocalDateTime): String {
+    /** 経由駅を URL で指定できるか（Yahoo!乗換案内の via）。 */
+    val supportsVia: Boolean get() = this == YAHOO
+
+    /** 検索結果のページ。via は経由駅（指定できるサイトだけ。最大 3 駅）。 */
+    fun url(from: String, to: String, t: java.time.LocalDateTime, via: List<String> = emptyList()): String {
         val f = enc(from)
         val g = enc(to)
+        val v = if (supportsVia) via.take(3).joinToString("") { "&via=" + enc(it) } else ""
         // 駅名は %E6… のように符号化されるので、String.format には通さない（%E が書式と見なされて失敗する）
         fun two(n: Int) = n.toString().padStart(2, '0')
         return when (this) {
-            YAHOO -> "https://transit.yahoo.co.jp/search/result?from=$f&to=$g&y=${t.year}&m=${two(t.monthValue)}&d=${two(t.dayOfMonth)}&hh=${two(t.hour)}&m1=${t.minute / 10}&m2=${t.minute % 10}&type=1&ticket=ic&s=0"
+            YAHOO -> "https://transit.yahoo.co.jp/search/result?from=$f&to=$g&y=${t.year}&m=${two(t.monthValue)}&d=${two(t.dayOfMonth)}&hh=${two(t.hour)}&m1=${t.minute / 10}&m2=${t.minute % 10}&type=1&ticket=ic&s=0$v"
             JORUDAN -> "https://www.jorudan.co.jp/norikae/cgi/nori.cgi?eki1=$f&eki2=$g&Dyy=${t.year}&Dmm=${t.monthValue}&Ddd=${t.dayOfMonth}&Dhh=${t.hour}&Dmn1=${t.minute / 10}&Dmn2=${t.minute % 10}&Cway=0&S=%E6%A4%9C%E7%B4%A2"
         }
     }
@@ -99,6 +132,8 @@ class CommuteStore(context: Context) {
 
     private fun load(): CommuteConfig = CommuteConfig(
         enabled = prefs.getBoolean("enabled", false),
+        homePlace = Place.from(prefs.getString("home_place", null)?.let { runCatching { JSONObject(it) }.getOrNull() }),
+        workPlace = Place.from(prefs.getString("work_place", null)?.let { runCatching { JSONObject(it) }.getOrNull() }),
         home = Station.from(prefs.getString("home", null)?.let { runCatching { JSONObject(it) }.getOrNull() }),
         work = Station.from(prefs.getString("work", null)?.let { runCatching { JSONObject(it) }.getOrNull() }),
         transfers = runCatching {
@@ -106,17 +141,25 @@ class CommuteStore(context: Context) {
             (0 until a.length()).mapNotNull { Station.from(a.optJSONObject(it)) }
         }.getOrDefault(emptyList()),
         radiusM = prefs.getInt("radius", 300),
+        locationAssist = prefs.getBoolean("location_assist", true),
+        gainMinutes = prefs.getInt("gain_minutes", 5),
     )
 
     fun update(transform: (CommuteConfig) -> CommuteConfig) {
         val c = transform(_config.value)
         prefs.edit()
             .putBoolean("enabled", c.enabled)
+            .putString("home_place", c.homePlace?.toJson()?.toString())
+            .putString("work_place", c.workPlace?.toJson()?.toString())
             .putString("home", c.home?.toJson()?.toString())
             .putString("work", c.work?.toJson()?.toString())
             .putString("transfers", JSONArray().apply { c.transfers.forEach { put(it.toJson()) } }.toString())
             .putInt("radius", c.radiusM)
+            .putBoolean("location_assist", c.locationAssist)
+            .putInt("gain_minutes", c.gainMinutes)
             .apply()
+        // 駅や範囲が変わったら、範囲の中にいたかどうかは測り直す
+        if (c.home != _config.value.home || c.work != _config.value.work || c.transfers != _config.value.transfers || c.radiusM != _config.value.radiusM) clearInside()
         _config.value = c
     }
 
@@ -150,5 +193,27 @@ class CommuteStore(context: Context) {
 
     fun setLastAlert(id: String, at: Long) {
         prefs.edit().putLong("alert_$id", at).apply()
+    }
+
+    /** 位置の確認で、その駅の範囲の中にいたか（null = まだ分からない）。範囲の外 → 中に変わったときだけ案内する。 */
+    fun inside(id: String): Boolean? = if (prefs.contains("inside_$id")) prefs.getBoolean("inside_$id", false) else null
+
+    fun setInside(id: String, v: Boolean) {
+        prefs.edit().putBoolean("inside_$id", v).apply()
+    }
+
+    fun clearInside() {
+        val e = prefs.edit()
+        prefs.all.keys.filter { it.startsWith("inside_") }.forEach { e.remove(it) }
+        e.apply()
+    }
+
+    /** ジオフェンスの登録の結果（設定画面に出す）。 */
+    private val _registration = MutableStateFlow(prefs.getString("registration", "").orEmpty())
+    val registration: StateFlow<String> = _registration
+
+    fun setRegistration(text: String) {
+        _registration.value = text
+        prefs.edit().putString("registration", text).apply()
     }
 }

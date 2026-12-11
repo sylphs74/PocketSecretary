@@ -15,10 +15,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -135,9 +133,7 @@ fun AiConnectorsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         if (def.description.isNotBlank()) Text(def.description, style = MaterialTheme.typography.bodySmall)
-                        if (def.protocol == io.github.sylphs74.pocketsecretary.core.connector.AiProtocol.LITERT_LM) {
-                            LocalModelSection(def, reg, ::message)
-                        } else if (def.bundled) {
+                        if (def.bundled) {
                             Text(
                                 "API キーと既定のモデルは「設定 → API キーと共通設定」で設定します。",
                                 style = MaterialTheme.typography.bodySmall,
@@ -207,83 +203,3 @@ fun AiConnectorsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
     }
 }
 
-/** 端末内 LLM：モデル（.litertlm）の取り込み・選択・削除。 */
-@Composable
-private fun LocalModelSection(
-    def: AiConnector,
-    reg: io.github.sylphs74.pocketsecretary.core.connector.AiConnectorRegistry,
-    message: (String) -> Any,
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var models by remember { mutableStateOf(io.github.sylphs74.pocketsecretary.llm.LocalModels.list(context)) }
-    var selected by remember { mutableStateOf(reg.model(def.id)) }
-    var progress by remember { mutableStateOf<Float?>(null) }
-    var deleting by remember { mutableStateOf<String?>(null) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        uri ?: return@rememberLauncherForActivityResult
-        scope.launch {
-            progress = 0f
-            runCatching { io.github.sylphs74.pocketsecretary.llm.LocalModels.import(context, uri) { p -> progress = p } }
-                .onSuccess { name ->
-                    models = io.github.sylphs74.pocketsecretary.llm.LocalModels.list(context)
-                    if (selected.isBlank()) { reg.setModel(def.id, name); selected = name }
-                    message("モデル「$name」を取り込みました")
-                }
-                .onFailure { e -> if (e is CancellationException) throw e else message("取り込めませんでした: ${e.message}") }
-            progress = null
-        }
-    }
-    Column(Modifier.padding(top = 6.dp)) {
-        Text(
-            "モデルは Hugging Face の LiteRT Community などから .litertlm のファイルをダウンロードして取り込みます（例：Gemma 3 1B は約 0.6GB、Gemma 3n E2B は約 3GB）。" +
-                "メモリが 8GB 以上の端末をおすすめします。最初の返答はモデルの読み込みで十数秒かかります。",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            "置き場所: " + io.github.sylphs74.pocketsecretary.llm.LocalModels.dir(context).absolutePath,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (models.isEmpty()) {
-            Text("まだモデルがありません", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 4.dp))
-        }
-        models.forEach { name ->
-            val size = io.github.sylphs74.pocketsecretary.llm.LocalModels.file(context, name)?.length() ?: 0L
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                RadioButton(selected = name == selected, onClick = { reg.setModel(def.id, name); selected = name })
-                Text(
-                    "$name（${"%.1f".format(size / 1_073_741_824.0)}GB）",
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(onClick = { deleting = name }) { Text("削除", color = MaterialTheme.colorScheme.error) }
-            }
-        }
-        progress?.let { p ->
-            LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp))
-            Text("取り込み中… ${(p * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { picker.launch(arrayOf("*/*")) }, enabled = progress == null) { Text("モデルを取り込む") }
-            TextButton(onClick = { models = io.github.sylphs74.pocketsecretary.llm.LocalModels.list(context) }) { Text("読み直す") }
-        }
-    }
-    deleting?.let { name ->
-        AlertDialog(
-            onDismissRequest = { deleting = null },
-            title = { Text("モデルを削除しますか？") },
-            text = { Text("「$name」を端末から削除します。元に戻せません（使うときはもう一度取り込みます）。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    io.github.sylphs74.pocketsecretary.llm.LocalModels.delete(context, name)
-                    if (selected == name) { reg.setModel(def.id, ""); selected = "" }
-                    models = io.github.sylphs74.pocketsecretary.llm.LocalModels.list(context)
-                    deleting = null
-                }) { Text("削除", color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = { TextButton(onClick = { deleting = null }) { Text("キャンセル") } },
-        )
-    }
-}

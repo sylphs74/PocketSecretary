@@ -44,11 +44,11 @@ class Schedules(private val context: Context) {
 
     /** 実行したことを記録し、次回を決める（1 回だけなら無効にする）。 */
     @Synchronized
-    fun markRun(id: String, at: Long, result: String) {
+    fun markRun(id: String, at: Long, result: String, ok: Boolean) {
         _list.value = _list.value.map { s ->
             if (s.id != id) s
             else {
-                val ran = s.copy(lastRun = at, lastResult = result.take(2000))
+                val ran = s.copy(lastRun = at, lastResult = result.take(2000), lastOk = ok, lastSuccess = if (ok) at else s.lastSuccess)
                 val next = ran.computeNext(at)
                 ran.copy(nextRun = next ?: 0, enabled = ran.enabled && next != null)
             }
@@ -108,12 +108,13 @@ class Schedules(private val context: Context) {
             arr.put(
                 JSONObject()
                     .put("id", s.id).put("title", s.title).put("kind", s.kind.name)
-                    .put("content", s.content).put("action", s.action).put("provider", s.provider)
+                    .put("content", s.content).put("action", s.action).put("provider", s.provider).put("model", s.model)
                     .put("repeat", s.repeat.name).put("hour", s.hour).put("minute", s.minute)
                     .put("weekdays", JSONArray(s.weekdays.sorted()))
                     .put("intervalMinutes", s.intervalMinutes).put("onceAt", s.onceAt).put("dayOfMonth", s.dayOfMonth)
                     .put("enabled", s.enabled).put("createdAt", s.createdAt).put("lastRun", s.lastRun)
                     .put("nextRun", s.nextRun).put("lastResult", s.lastResult)
+                    .put("lastOk", s.lastOk).put("lastSuccess", s.lastSuccess)
             )
         }
         val tmp = File(file.path + ".tmp")
@@ -133,6 +134,7 @@ class Schedules(private val context: Context) {
                 content = o.optString("content"),
                 action = o.optString("action"),
                 provider = o.optString("provider"),
+                model = o.optString("model"),
                 repeat = runCatching { RepeatType.valueOf(o.optString("repeat")) }.getOrDefault(RepeatType.DAILY),
                 hour = o.optInt("hour", 7),
                 minute = o.optInt("minute", 0),
@@ -145,6 +147,9 @@ class Schedules(private val context: Context) {
                 lastRun = o.optLong("lastRun"),
                 nextRun = o.optLong("nextRun"),
                 lastResult = o.optString("lastResult"),
+                lastOk = o.optBoolean("lastOk", true),
+                // 以前の版は成功を記録していなかったので、結果が失敗の文でなければ前回の実行を成功とみなす
+                lastSuccess = if (o.has("lastSuccess")) o.optLong("lastSuccess") else o.optLong("lastRun").takeIf { !o.optString("lastResult").contains("に失敗しました") } ?: 0L,
             )
         }
     }.getOrDefault(emptyList())

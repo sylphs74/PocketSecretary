@@ -168,27 +168,53 @@ object ModelRenderer {
             view.setBlendMode(View.BlendMode.TRANSLUCENT)
             grading = ColorGrading.Builder().toneMapper(ToneMapper.Linear()).build(engine)
             view.setColorGrading(grading)
-            renderer.setClearOptions(Renderer.ClearOptions().apply { clear = true; clearColor = doubleArrayOf(0.0, 0.0, 0.0, 0.0) })
+            // Filament は前のフレームの GPU 処理が終わっていないとフレームを飛ばす（beginFrame が false）ので、
+            // 毎回 GPU の完了を待ち、飛ばされたら待ってからやり直す
+            fun begin(): Boolean {
+                repeat(40) {
+                    if (renderer.beginFrame(swap, System.nanoTime())) return true
+                    engine.flushAndWait()
+                    Thread.sleep(25)
+                }
+                return false
+            }
+            fun clear(v: Double) = renderer.setClearOptions(Renderer.ClearOptions().apply { clear = true; clearColor = doubleArrayOf(v, v, v, 1.0) })
+            /** 1 枚描いて buf に読み取る（読み終わると onRead）。 */
+            fun shot(buf: ByteBuffer, onRead: () -> Unit) {
+                if (!begin()) throw IOException("描画を始められませんでした（端末の GPU が応答しません）")
+                renderer.render(view)
+                renderer.readPixels(0, 0, w, h, Texture.PixelBufferDescriptor(buf, Texture.Format.RGBA, Texture.Type.UBYTE, 1, 0, 0, w, handler) { onRead() })
+                renderer.endFrame()
+                engine.flushAndWait()
+            }
 
-            // 1 枚描いて読み取る（テクスチャの準備のため数回描いてから読む）
+            // テクスチャの準備のため数回描いておく
+            clear(0.0)
             repeat(3) {
-                if (renderer.beginFrame(swap, 0L)) {
+                if (begin()) {
                     renderer.render(view)
                     renderer.endFrame()
                 }
+                engine.flushAndWait()
             }
-            if (!renderer.beginFrame(swap, 0L)) throw IOException("描画を始められませんでした")
-            renderer.render(view)
-            renderer.readPixels(
-                0, 0, w, h,
-                Texture.PixelBufferDescriptor(buffer, Texture.Format.RGBA, Texture.Type.UBYTE, 1, 0, 0, w, handler) {
-                    val result = runCatching { toBitmap(buffer, w, h) }
-                    cleanup(asset)
-                    done(result.getOrNull(), result.exceptionOrNull())
-                },
-            )
-            renderer.endFrame()
-            engine.flushAndWait()
+
+            // 読み取った画素の上下の向きは端末（GPU の方式）で違うので、モデルを画面の上の端に寄せて 1 枚描き、
+            // 写った側を上として向きを決める
+            val probe = ByteBuffer.allocateDirect(w * h * 4)
+            camera.setProjection(Camera.Projection.ORTHO, -halfW, halfW, -halfH * 7, halfH, 0.01, dist * 3)
+            shot(probe) {}
+            camera.setProjection(Camera.Projection.ORTHO, -halfW, halfW, -halfH, halfH, 0.01, dist * 3)
+
+            // 黒と白の背景で 1 枚ずつ描き、その差から透明度を求める（素材によっては透明度を正しく書かないため）
+            val onBlack = ByteBuffer.allocateDirect(w * h * 4)
+            clear(0.0)
+            shot(onBlack) {}
+            clear(1.0)
+            shot(buffer) {
+                val result = runCatching { toBitmap(onBlack, buffer, w, h, bottomUp = contentAtEnd(probe, w, h)) }
+                cleanup(asset)
+                done(result.getOrNull(), result.exceptionOrNull())
+            }
         } catch (t: Throwable) {
             cleanup(asset)
             throw t
@@ -230,16 +256,56 @@ object ModelRenderer {
         }
     }
 
-    /** 読み取った画素（下から上の順・乗算済みアルファ）を Bitmap に。 */
-    private fun toBitmap(buf: ByteBuffer, w: Int, h: Int): Bitmap {
-        val src = ByteArray(w * h * 4)
+    /**
+     * 向きを調べる 1 枚（モデルを画面の上の端に寄せたもの）で、モデルが写っているのがバッファの後ろ（下から上の順）か。
+     * 背景は黒なので、黒でない画素の行の平均で判断する。
+     */
+    private fun contentAtEnd(buf: ByteBuffer, w: Int, h: Int): Boolean {
+        val px = ByteArray(w * h * 4)
         buf.rewind()
-        buf.get(src)
-        val flipped = ByteArray(src.size)
+        buf.get(px)
+        var sum = 0L
+        var n = 0L
+        for (y in 0 until h) {
+            var row = 0
+            var x = 0
+            while (x < w) {
+                val i = (y * w + x) * 4
+                if ((px[i].toInt() and 0xFF) + (px[i + 1].toInt() and 0xFF) + (px[i + 2].toInt() and 0xFF) > 24) row++
+                x += 2
+            }
+            sum += row.toLong() * y
+            n += row
+        }
+        // 何も写っていなければ OpenGL と同じ下から上の順とみなす
+        return n == 0L || sum / n >= h / 2
+    }
+
+    /**
+     * 黒い背景と白い背景で描いた 2 枚から、透明度付きの Bitmap を作る。
+     * 白 − 黒 の差が大きいほど透けている（差 0 = 不透明、差 255 = 背景だけ）。色は黒い背景の方（＝乗算済みの色）を使う。
+     */
+    private fun toBitmap(onBlack: ByteBuffer, onWhite: ByteBuffer, w: Int, h: Int, bottomUp: Boolean): Bitmap {
+        val b = ByteArray(w * h * 4)
+        val wt = ByteArray(w * h * 4)
+        onBlack.rewind(); onBlack.get(b)
+        onWhite.rewind(); onWhite.get(wt)
+        val out = ByteArray(b.size)
         val row = w * 4
-        for (y in 0 until h) System.arraycopy(src, (h - 1 - y) * row, flipped, y * row, row)
+        for (y in 0 until h) {
+            val sy = if (bottomUp) h - 1 - y else y
+            for (x in 0 until w) {
+                val i = sy * row + x * 4
+                val o = y * row + x * 4
+                var d = 0
+                for (c in 0..2) d = maxOf(d, (wt[i + c].toInt() and 0xFF) - (b[i + c].toInt() and 0xFF))
+                val a = (255 - d).coerceIn(0, 255)
+                for (c in 0..2) out[o + c] = minOf(b[i + c].toInt() and 0xFF, a).toByte()
+                out[o + 3] = a.toByte()
+            }
+        }
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        bmp.copyPixelsFromBuffer(ByteBuffer.wrap(flipped))
+        bmp.copyPixelsFromBuffer(ByteBuffer.wrap(out))
         return bmp
     }
 }

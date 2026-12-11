@@ -36,6 +36,8 @@ data class Schedule(
     val action: String = "",
     /** AI に質問するときの AI（Provider の名前。空なら会話と同じ AI） */
     val provider: String = "",
+    /** AI に質問するときのモデル（空なら、その AI の既定。会話と同じ AI なら裏方のモデル） */
+    val model: String = "",
     val repeat: RepeatType = RepeatType.DAILY,
     val hour: Int = 7,
     val minute: Int = 0,
@@ -48,6 +50,10 @@ data class Schedule(
     val lastRun: Long = 0,
     val nextRun: Long = 0,
     val lastResult: String = "",
+    /** 前回の実行が成功したか（依頼を果たせなかった・エラーなら false）。 */
+    val lastOk: Boolean = true,
+    /** 最後に成功した実行の日時（0 なら未成功）。新着の確認などで「前回以降」の基準にする。 */
+    val lastSuccess: Long = 0,
 ) {
     /** after より後の次の実行時刻（ミリ秒）。もう実行しない（1 回だけで過去）なら null。 */
     fun computeNext(after: Long, zone: ZoneId = ZoneId.systemDefault()): Long? {
@@ -88,6 +94,18 @@ data class Schedule(
             }
             RepeatType.ONCE -> if (onceAt > 0) "${formatTime(onceAt, zone)} に 1 回" else "1 回（日時未設定）"
             RepeatType.MONTHLY -> "毎月 ${dayOfMonth} 日 $time"
+        }
+    }
+
+    /** AI に渡す前回の実行の情報（無ければ空）。 */
+    fun historyNote(zone: ZoneId = ZoneId.systemDefault()): String {
+        if (lastRun <= 0) return "（この定期実行は今回が初めての実行です。前回の基準はありません）"
+        val fmt = DateTimeFormatter.ofPattern("yyyy年M月d日(E) H:mm", Locale.JAPANESE)
+        fun t(ms: Long) = Instant.ofEpochMilli(ms).atZone(zone).format(fmt)
+        return buildString {
+            append("前回の実行: ${t(lastRun)}（${if (lastOk) "成功" else "失敗"}）")
+            append(" / 前回の成功: ${if (lastSuccess > 0) t(lastSuccess) else "まだありません"}")
+            if (lastResult.isNotBlank()) append("\n前回の結果: ${lastResult.take(400)}")
         }
     }
 

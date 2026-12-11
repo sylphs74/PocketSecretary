@@ -28,6 +28,8 @@ class PocketSecretaryApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        io.github.sylphs74.pocketsecretary.llm.UsageMeter.init(this)
+        io.github.sylphs74.pocketsecretary.mascot.OutfitTint.init(this)
         container = AppContainer(this)
     }
 }

@@ -161,6 +161,11 @@ fun AiSettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
                 ) { v -> vm.update { it.copy(allowActions = v) } }
             }
             item {
+                SwitchRow(
+                    "会話を全員で共有する",
+                    "ポケットセクレタリーを切り替えても、同じ会話の続きから話せます（話し方は切り替えた先のもの）。オフにすると、それぞれの会話に戻ります",
+                    s.sharedHistory,
+                ) { on -> vm.update { it.copy(sharedHistory = on) } }
                 SliderRow("会話を覚えておく往復数", s.historyTurns.toFloat(), 0f..30f, steps = 29, format = { "${it.toInt()} 往復" }) { v ->
                     vm.update { it.copy(historyTurns = v.toInt()) }
                 }

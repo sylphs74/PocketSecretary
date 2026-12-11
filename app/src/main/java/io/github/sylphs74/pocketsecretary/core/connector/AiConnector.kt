@@ -16,7 +16,6 @@ enum class AiProtocol(val key: String, val label: String) {
     GEMINI_GENERATE("gemini-generate", "Google Gemini generateContent"),
     PERPLEXITY_AGENT("perplexity-agent", "Perplexity Agent API"),
     TEMPLATE("template", "テンプレート（送る形と返答の取り出し方を JSON で書く）"),
-    LITERT_LM("litert-lm", "端末内 LLM（LiteRT-LM。通信しない）"),
     ;
 
     companion object {
@@ -124,8 +123,7 @@ data class AiConnector(
             val protocol = AiProtocol.of(o.optString("protocol"))
             if (protocol == null) errors += "protocol は ${AiProtocol.entries.joinToString(" / ") { it.key }} のどれかにしてください"
             val baseUrl = o.optString("baseUrl").trimEnd('/')
-            // 端末内 LLM は通信しないので baseUrl は要らない
-            if (protocol != AiProtocol.LITERT_LM && !(baseUrl.startsWith("https://") || baseUrl.startsWith("http://"))) errors += "baseUrl は http(s):// で始めてください"
+            if (!(baseUrl.startsWith("https://") || baseUrl.startsWith("http://"))) errors += "baseUrl は http(s):// で始めてください"
             val a = o.optJSONObject("auth") ?: JSONObject()
             val auth = AiAuth(
                 type = a.optString("type", "bearer"),
@@ -138,7 +136,6 @@ data class AiConnector(
             if (auth.type !in setOf("bearer", "header", "query", "none")) errors += "auth.type は bearer / header / query / none のどれかにしてください"
             if (auth.type in setOf("header", "query") && auth.name.isBlank()) errors += "auth.name が必要です"
             if (auth.type == "query" && protocol != AiProtocol.TEMPLATE) errors += "auth.type の query は protocol が template のときだけ使えます"
-            if (protocol == AiProtocol.LITERT_LM && auth.type != "none") errors += "protocol が litert-lm のときは auth.type を none にしてください"
             val m = o.optJSONObject("models") ?: JSONObject()
             val caps = o.optJSONArray("capabilities")?.let { arr -> (0 until arr.length()).map { arr.optString(it) } }.orEmpty()
             caps.filter { it !in setOf("vision", "web_search", "streaming") }.forEach { errors += "capabilities の「$it」は使えません（vision / web_search / streaming）" }

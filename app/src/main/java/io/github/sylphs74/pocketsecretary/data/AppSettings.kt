@@ -78,6 +78,8 @@ data class AppSettings(
     val customBaseUrl: String = Provider.CUSTOM.defaultBaseUrl,
     val allowActions: Boolean = true,
     val historyTurns: Int = 10,
+    /** 会話をポケットセクレタリー全員で共有する（切り替えても続きから話せる。話し方は切り替えた先のもの）。 */
+    val sharedHistory: Boolean = false,
 
     // 画像生成
     val imageProvider: ImageProvider = ImageProvider.OPENAI,

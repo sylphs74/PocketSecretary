@@ -277,9 +277,20 @@ private fun ChatScreen(vm: ChatViewModel, s: AppSettings, voiceRequest: VoiceReq
                         }
                     }
                     // 連携の生の結果（AI 用）は表示しない
-                    items(messages.filter { visibleInChat(it) }) { m ->
+                    val shown = messages.filter { visibleInChat(it) }
+                    val lastShown = shown.lastOrNull()
+                    items(shown) { m ->
+                        // 失敗したら送り直せる：最後の発言の返答が取れなかったとき・通勤ルートを調べられなかったとき
+                        val route = if (m.kind == "schedule" && m.text.startsWith("ルートを調べられませんでした")) commuteRoute(m.label) else null
+                        val retry: (() -> Unit)? = when {
+                            thinking || streaming != null -> null
+                            m === lastShown && m.kind == "error" && io.github.sylphs74.pocketsecretary.llm.isFailure(m.text) -> { -> vm.retry() }
+                            route != null -> { -> vm.retryCommute(route.first, route.second) }
+                            else -> null
+                        }
                         MessageRow(
                             m,
+                            onRetry = retry,
                             onExclude = { vm.excludeApp(m.pkg, m.label) },
                             onCopy = { text ->
                                 val cm = context.getSystemService(ClipboardManager::class.java)
@@ -293,7 +304,7 @@ private fun ChatScreen(vm: ChatViewModel, s: AppSettings, voiceRequest: VoiceReq
                         item {
                             Column {
                                 MessageRow(ChatMessage("assistant", partial), onExclude = {}, onCopy = {})
-                                TextButton(onClick = { vm.cancelThinking() }) { Text("中止") }
+                                TextButton(onClick = { vm.cancelThinking()?.let { t -> if (input.isBlank()) input = t } }) { Text("中止") }
                             }
                         }
                     }
@@ -302,7 +313,7 @@ private fun ChatScreen(vm: ChatViewModel, s: AppSettings, voiceRequest: VoiceReq
                             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(4.dp)) {
                                 CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                                 Text("考え中…", Modifier.padding(start = 8.dp).weight(1f), style = MaterialTheme.typography.bodyMedium)
-                                TextButton(onClick = { vm.cancelThinking() }) { Text("中止") }
+                                TextButton(onClick = { vm.cancelThinking()?.let { t -> if (input.isBlank()) input = t } }) { Text("中止") }
                             }
                         }
                     }
@@ -404,8 +415,12 @@ private fun visibleInChat(m: ChatMessage): Boolean =
 private fun fullText(m: ChatMessage): String = if (m.sources.isEmpty()) m.text
 else m.text + "\n\n出典:\n" + m.sources.mapIndexed { i, src -> "${i + 1}. ${src.title} ${src.url}" }.joinToString("\n")
 
+/** 「通勤ルート（A → B）」から出発駅とゴール。 */
+private fun commuteRoute(label: String): Pair<String, String>? =
+    Regex("通勤ルート（(.+) → (.+)）").find(label)?.let { it.groupValues[1] to it.groupValues[2] }
+
 @Composable
-private fun MessageRow(m: ChatMessage, onExclude: () -> Unit, onCopy: (String) -> Unit) {
+private fun MessageRow(m: ChatMessage, onExclude: () -> Unit, onCopy: (String) -> Unit, onRetry: (() -> Unit)? = null) {
     val context = LocalContext.current
     when (m.kind) {
         // 長押しで文字を選んで、一部だけコピーできる
@@ -488,6 +503,9 @@ private fun MessageRow(m: ChatMessage, onExclude: () -> Unit, onCopy: (String) -
                 }
             }
             // 「全文をコピー」は置かない（少しずつ表示される返答のたびに出て邪魔なため。全文は長押し→すべて選択でコピーできる）
+            onRetry?.let { retry ->
+                androidx.compose.material3.TextButton(onClick = retry, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) { Text("調べ直す") }
+            }
         }
         else -> Row(Modifier.fillMaxWidth().copyable(m, onCopy).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             val error = m.kind == "error"
@@ -498,10 +516,13 @@ private fun MessageRow(m: ChatMessage, onExclude: () -> Unit, onCopy: (String) -
             )
             Text(
                 m.text,
-                Modifier.padding(start = 6.dp),
+                Modifier.padding(start = 6.dp).weight(1f, fill = false),
                 style = MaterialTheme.typography.bodySmall,
                 color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            onRetry?.let { retry ->
+                androidx.compose.material3.TextButton(onClick = retry) { Text("再送") }
+            }
         }
     }
 }

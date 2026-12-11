@@ -4,6 +4,7 @@ import io.github.sylphs74.pocketsecretary.schedule.RepeatType
 import io.github.sylphs74.pocketsecretary.schedule.Schedule
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -60,5 +61,16 @@ class ScheduleTest {
         assertEquals("平日 7:00", Schedule(weekdays = setOf(1, 2, 3, 4, 5)).describe(zone))
         assertEquals("毎週 月・水 7:05", Schedule(weekdays = setOf(3, 1), minute = 5).describe(zone))
         assertEquals("2 時間ごと", Schedule(repeat = RepeatType.INTERVAL, intervalMinutes = 120).describe(zone))
+    }
+
+    @Test fun historyNote() {
+        val zone = ZoneId.of("Asia/Tokyo")
+        val t = LocalDateTime.of(2026, 12, 10, 7, 0).atZone(zone).toInstant().toEpochMilli()
+        val t2 = LocalDateTime.of(2026, 12, 11, 7, 0).atZone(zone).toInstant().toEpochMilli()
+        assertTrue(Schedule().historyNote(zone).contains("初めて"))
+        val n = Schedule(lastRun = t2, lastOk = false, lastSuccess = t, lastResult = "確認できませんでした").historyNote(zone)
+        assertTrue(n, n.contains("前回の実行: 2026年12月11日(金) 7:00（失敗）"))
+        assertTrue(n, n.contains("前回の成功: 2026年12月10日(木) 7:00"))
+        assertTrue(n, n.contains("前回の結果: 確認できませんでした"))
     }
 }

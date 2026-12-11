@@ -226,7 +226,7 @@ class MascotService : LifecycleService() {
             }
         }
         lifecycleScope.launch {
-            combine(c.mascots.mascots, MascotBus.mood, c.mascots.rigVersion) { _, m, _ -> m }.collect { updateImage() }
+            combine(c.mascots.mascots, MascotBus.mood, c.mascots.rigVersion, io.github.sylphs74.pocketsecretary.mascot.OutfitTint.color) { _, m, _, _ -> m }.collect { updateImage() }
         }
         lifecycleScope.launch {
             combine(MascotBus.thinking, MascotBus.speaking, MascotBus.chatVisible) { a, b, v -> Triple(a, b, v) }
@@ -1399,12 +1399,17 @@ class MascotService : LifecycleService() {
         fun params(attached: Boolean) = WindowManager.LayoutParams(
             bw, bh,
             if (attached) WindowManager.LayoutParams.TYPE_APPLICATION_PANEL else WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            // 押せるようにする（押すと会話画面を開く）。吹き出しの外の操作は、下のアプリにそのまま届く
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             if (attached) token = mv.windowToken
+        }
+        // 吹き出しを押したら、内容を見られる会話画面を開く（通知の報告・定期実行の結果は会話の履歴に入っている。つついたときの反応などでも同じ）
+        tv.setOnClickListener {
+            removeBubble()
+            startActivity(ChatActivity.intent(this, voice = false))
         }
         // まずはポケットセクレタリーの子ウィンドウとして（必ず手前に出る）。出せなければ、ふつうの重ねて表示するウィンドウで
         var added = false

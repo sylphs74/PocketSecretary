@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -289,6 +291,21 @@ fun MascotEditorScreen(vm: SettingsViewModel, id: String, onBack: () -> Unit, on
                             }
                         }
                     }
+                    // 服の色をテーマに合わせる（服の範囲は画像ごとに AI で一度だけ作る。全身画像を作る前から ON にできる）
+                    if (m.baseFile.isFile || m.sourceFile.isFile) {
+                        SwitchRow(
+                            "服の色をテーマに合わせる",
+                            when {
+                                gen.outfitBusy -> "服の範囲を準備中…（${gen.outfitDone} / ${gen.outfitTotal}）画面を離れても続きます"
+                                gen.outfitFailed > 0 -> "${gen.outfitFailed} 枚は服の範囲を作れませんでした（その画像は元の色のまま）"
+                                else -> "アプリのテーマの色に、服の色合いを合わせます（濃淡はそのまま。黒・白・灰色の服はテーマの色で染めます）。最初に画像ごとに 1 回、${s.imageProvider.label} で服の範囲を作ります（画像生成の料金がかかります）"
+                            },
+                            m.outfitTheme,
+                        ) { on -> vm.setOutfitTheme(id, on) }
+                        if (m.outfitTheme && !gen.outfitBusy && gen.outfitFailed > 0) {
+                            TextButton(onClick = { vm.c.generator.ensureOutfitMasks(id) }) { Text("服の範囲を作り直す") }
+                        }
+                    }
                     // 手足の動き（関節の検出）の状況。検出できた画像だけ、手足を曲げて動く
                     if (m.baseFile.isFile && !gen.posesBusy) {
                         val rigVer by vm.c.mascots.rigVersion.collectAsStateWithLifecycle()
@@ -383,6 +400,15 @@ fun MascotEditorScreen(vm: SettingsViewModel, id: String, onBack: () -> Unit, on
                         onCommit = { v -> vm.updateMascot(id) { it.copy(connection = conn.copy(model = v.trim())) } },
                         supporting = "既定: " + vm.c.composition.defaultModel(def, s).ifBlank { "-" } +
                             if (def.modelSuggestions.isNotEmpty()) "（例: ${def.modelSuggestions.take(4).joinToString(" / ")}）" else "",
+                        trailing = { ModelListButton(vm, def, m) { v -> vm.updateMascot(id) { it.copy(connection = conn.copy(model = v)) } } },
+                    )
+                }
+                item(key = "bg-model-${def.id}") {
+                    SettingTextField(
+                        "裏方の仕事のモデル（空欄なら会話と同じ）", conn.backgroundModel,
+                        onCommit = { v -> vm.updateMascot(id) { it.copy(connection = conn.copy(backgroundModel = v.trim())) } },
+                        supporting = "通知の要約・定期実行・通勤ルートに使います。安いモデル（例: mini）にすると利用料を抑えられます",
+                        trailing = { ModelListButton(vm, def, m) { v -> vm.updateMascot(id) { it.copy(connection = conn.copy(backgroundModel = v)) } } },
                     )
                 }
                 if (def.protocol == io.github.sylphs74.pocketsecretary.core.connector.AiProtocol.OPENAI_RESPONSES) {
@@ -468,5 +494,52 @@ fun MascotEditorScreen(vm: SettingsViewModel, id: String, onBack: () -> Unit, on
             }
             item { Box(Modifier.size(48.dp)) }
         }
+    }
+}
+
+/** モデルを一覧から選ぶボタン（押すとその接続先のモデルの一覧を取りに行く）。 */
+@Composable
+internal fun ModelListButton(
+    vm: SettingsViewModel,
+    def: io.github.sylphs74.pocketsecretary.core.connector.AiConnector,
+    m: io.github.sylphs74.pocketsecretary.mascot.Mascot?,
+    onPick: (String) -> Unit,
+) {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var models by remember { mutableStateOf<List<String>?>(null) }
+    var loading by remember { mutableStateOf(false) }
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    if (loading) {
+        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+    } else {
+        IconButton(onClick = {
+            val s = settings ?: return@IconButton
+            scope.launch {
+                loading = true
+                models = runCatching { vm.c.composition.listModels(def, s, m) }
+                    .onFailure { vm.message.value = "モデルの一覧を取れませんでした: ${it.message}" }
+                    .getOrNull()?.takeIf { it.isNotEmpty() }
+                loading = false
+                if (models == null) vm.message.value = vm.message.value ?: "モデルの一覧がありません（名前を入力してください）"
+            }
+        }) { Icon(Icons.AutoMirrored.Filled.List, "一覧から選ぶ") }
+    }
+    models?.let { list ->
+        AlertDialog(
+            onDismissRequest = { models = null },
+            title = { Text("モデルを選ぶ") },
+            text = {
+                androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                    items(list.size) { i ->
+                        Text(
+                            list[i],
+                            Modifier.fillMaxWidth().clickable { onPick(list[i]); models = null }.padding(vertical = 10.dp),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { models = null }) { Text("閉じる") } },
+        )
     }
 }

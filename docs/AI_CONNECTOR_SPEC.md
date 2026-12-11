@@ -28,7 +28,7 @@
   "name": "My LLM",                      // 必須。画面に出す名前
   "description": "…",                    // 任意。画面に出す説明
   "protocol": "openai-chat",             // 必須。送受信の方式（下の表）
-  "baseUrl": "https://api.example.com/v1", // 必須（litert-lm 以外）。http(s):// で始める。末尾の / は不要
+  "baseUrl": "https://api.example.com/v1", // 必須。http(s):// で始める。末尾の / は不要
   "baseUrlEditable": false,              // 任意。true なら利用者が設定画面でベース URL を変えられる（LAN 内の LLM など）
   "auth": {                              // 任意（省略時は bearer）
     "type": "bearer",                    // bearer / header / query / none
@@ -64,7 +64,6 @@
 | `gemini-generate` | Google Gemini（`POST {baseUrl}/models/{model}:generateContent`） | 端末内（暗号化） | vision |
 | `perplexity-agent` | Perplexity Agent API（`POST {baseUrl}/agent`） | 端末内（暗号化） | web_search |
 | `template` | 送る形と返答の取り出し方をファイルに書く（任意の JSON の API） | 端末内（暗号化） | vision（画像は送らない）・web_search |
-| `litert-lm` | 端末内 LLM（LiteRT-LM の `.litertlm` モデル）。通信しない。`baseUrl` は不要、`auth.type` は `none`、モデルは取り込んだファイル名 | 端末内（暗号化） | なし |
 
 - `streaming` は `openai-responses` のときだけ使えます。
 - 文のやりとりと、返答の中の道具（スマホの操作・外部サービス連携など）は、どの方式でも使えます。

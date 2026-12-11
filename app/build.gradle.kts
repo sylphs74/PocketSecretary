@@ -25,7 +25,7 @@ android {
             run != null -> "$baseVersion-build.$run"
             else -> "$baseVersion-dev"
         }
-        // 端末内 LLM（LiteRT-LM）のネイティブライブラリは 64 ビット ARM の分だけ入れる（APK を小さくするため）
+        // ネイティブライブラリ（3D モデルの描画）は 64 ビット ARM の分だけ入れる（APK を小さくするため）
         ndk { abiFilters += "arm64-v8a" }
     }
 
@@ -82,12 +82,6 @@ kotlin {
     jvmToolchain(17)
 }
 
-// Compose のマッピングファイル（リリースのスタックトレースを読み解く補助）は作らない。
-// 端末内 LLM のライブラリに新しい Java の形式のクラスが含まれていて、作る処理が読めずに止まるため
-composeCompiler {
-    includeComposeMappingFile.set(false)
-}
-
 dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
@@ -112,8 +106,6 @@ dependencies {
     implementation(libs.play.services.location)
     implementation(libs.android.activation)
     implementation(libs.bouncycastle.prov)
-    // 端末内 LLM
-    implementation(libs.litertlm.android)
     // 3D モデル（VRM・GLB）を画像に描く
     implementation(libs.filament.android)
     implementation(libs.gltfio.android)

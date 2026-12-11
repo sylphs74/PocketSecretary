@@ -41,31 +41,88 @@ object CommuteGeofence {
     )
 
     /** 設定に合わせてジオフェンスを登録し直す。無効・許可なし・駅の位置なしなら外すだけ。 */
+    /** 内側の輪の id（自宅・職場の駅のすぐ近く）。外側の輪の中に職場・自宅があっても、駅へ歩いていけば内側の輪で気づける。 */
+    const val CORE = "#core"
+
+    /** 内側の輪の半径（m）。 */
+    fun coreRadius(c: CommuteConfig): Float = (c.radiusM / 2.5f).coerceIn(80f, 150f)
+
+    private fun locationIntent(context: Context): PendingIntent = PendingIntent.getBroadcast(
+        context, 7002,
+        Intent(context, CommuteReceiver::class.java).setAction(CommuteReceiver.ACTION_LOCATION),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+    )
+
+    /** 位置の確認（併用）を始める・止める。 */
+    @SuppressLint("MissingPermission")
+    private fun refreshAssist(context: Context, c: CommuteConfig, on: Boolean) {
+        val fused = LocationServices.getFusedLocationProviderClient(context)
+        val pi = locationIntent(context)
+        if (!on) {
+            runCatching { fused.removeLocationUpdates(pi) }
+            return
+        }
+        // 大まかな位置（Wi-Fi・基地局。100m 前後）を 2 分ごと・100m 動いたときだけ。GPS は使わない
+        val req = com.google.android.gms.location.LocationRequest.Builder(Priority.PRIORITY_BALANCED_POWER_ACCURACY, 120_000L)
+            .setMinUpdateIntervalMillis(60_000L)
+            .setMinUpdateDistanceMeters(100f)
+            .build()
+        runCatching { fused.requestLocationUpdates(req, pi) }
+    }
+
     @SuppressLint("MissingPermission")
     fun refresh(context: Context, c: CommuteConfig): String {
-        val client = LocationServices.getGeofencingClient(context)
-        val pi = pendingIntent(context)
-        runCatching { client.removeGeofences(pi) }
-        if (!c.enabled) return "通勤の案内はオフです"
-        if (!hasForeground(context) || !hasBackground(context)) return "位置情報の許可（常に許可）が必要です"
+        val app = context.applicationContext
+        val store = (app as? io.github.sylphs74.pocketsecretary.PocketSecretaryApp)?.container?.commute
+        val client = LocationServices.getGeofencingClient(app)
+        val pi = pendingIntent(app)
+        fun done(text: String): String { store?.setRegistration(text); return text }
+        val usable = c.enabled && hasForeground(app) && hasBackground(app) && c.watched().isNotEmpty()
+        refreshAssist(app, c, usable && c.locationAssist)
+        if (!c.enabled) { runCatching { client.removeGeofences(pi) }; return done("通勤の案内はオフです") }
+        if (!hasForeground(app) || !hasBackground(app)) { runCatching { client.removeGeofences(pi) }; return done("位置情報の許可（常に許可）が必要です") }
         val watched = c.watched()
-        if (watched.isEmpty()) return "位置が分かる駅がありません（駅の位置を調べてください）"
-        val fences = watched.map { (id, s) ->
-            Geofence.Builder()
-                .setRequestId(id)
-                .setCircularRegion(s.lat, s.lon, c.radiusM.toFloat())
-                .setExpirationDuration(Geofence.NEVER_EXPIRE)
-                .setTransitionTypes(Geofence.GEOFENCE_TRANSITION_ENTER)
-                // 入った瞬間のぶれで何度も知らせないよう、少し待ってから知らせてもらう
-                .setNotificationResponsiveness(30_000)
-                .build()
+        if (watched.isEmpty()) { runCatching { client.removeGeofences(pi) }; return done("位置が分かる駅がありません（駅の位置を調べてください）") }
+        val fences = ArrayList<Geofence>()
+        watched.forEach { (id, s) ->
+            fences += fence(id, s, c.radiusM.toFloat())
+            // 自宅・職場の駅は、駅のすぐ近くにもう一つ輪を置く（職場・自宅が外側の輪の中にあると、外側の輪には「入る」ことがないため）
+            if (id == CommuteConfig.ID_HOME || id == CommuteConfig.ID_WORK) fences += fence(id + CORE, s, coreRadius(c))
         }
         val req = GeofencingRequest.Builder()
             .setInitialTrigger(0) // 登録した時点で範囲の中にいても知らせない（近づいたときだけ）
             .addGeofences(fences)
             .build()
-        runCatching { client.addGeofences(req, pi) }
-        return "${watched.size} 駅で、近づいたら案内します"
+        // 外してから付ける（同時に頼むと、外すほうが後で効いて全部消えることがあるため、外し終わってから付ける）
+        runCatching {
+            client.removeGeofences(pi)
+                .continueWithTask { client.addGeofences(req, pi) }
+                .addOnSuccessListener { done("${watched.size} 駅で、近づいたら案内します（登録済み" + (if (c.locationAssist) "・位置の確認も併用" else "") + "）") }
+                .addOnFailureListener { e -> done("登録できませんでした: " + reason(e)) }
+        }.onFailure { e -> return done("登録できませんでした: " + reason(e)) }
+        return "${watched.size} 駅を登録しています…"
+    }
+
+    private fun fence(id: String, s: Station, radius: Float): Geofence = Geofence.Builder()
+        .setRequestId(id)
+        .setCircularRegion(s.lat, s.lon, radius)
+        .setExpirationDuration(Geofence.NEVER_EXPIRE)
+        .setTransitionTypes(Geofence.GEOFENCE_TRANSITION_ENTER)
+        // 入った瞬間のぶれで何度も知らせないよう、少し待ってから知らせてもらう
+        .setNotificationResponsiveness(30_000)
+        .build()
+
+    /** 登録できなかった理由（よくあるもの）。 */
+    fun reason(e: Throwable): String {
+        val code = (e as? com.google.android.gms.common.api.ApiException)?.statusCode
+        return when (code) {
+            com.google.android.gms.location.GeofenceStatusCodes.GEOFENCE_NOT_AVAILABLE ->
+                "端末の位置情報がオフか、「Google 位置情報の精度」がオフです（設定 → 位置情報）"
+            com.google.android.gms.location.GeofenceStatusCodes.GEOFENCE_TOO_MANY_GEOFENCES -> "登録できる駅の数を超えています"
+            com.google.android.gms.location.GeofenceStatusCodes.GEOFENCE_INSUFFICIENT_LOCATION_PERMISSION -> "位置情報の許可（常に許可・正確な位置）が必要です"
+            com.google.android.gms.location.GeofenceStatusCodes.GEOFENCE_REQUEST_TOO_FREQUENT -> "登録のし直しが多すぎます。少し待ってから開き直してください"
+            else -> e.message ?: e.javaClass.simpleName
+        }
     }
 
     /** 駅名から位置を調べる（端末のジオコーダー）。 */

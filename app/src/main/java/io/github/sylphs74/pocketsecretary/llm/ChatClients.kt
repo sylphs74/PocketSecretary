@@ -129,6 +129,7 @@ class OpenAiCompatClient(
         }
         extraBody?.keys()?.forEach { k -> if (!body.has(k)) body.put(k, extraBody.get(k)) }
         val res = Http.postJson("$baseUrl/chat/completions", body, headers())
+        UsageMeter.record(model, res)
         val msg = res.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
             ?: throw IOException("応答が空です")
         val text = when (val content = msg.opt("content")) {
@@ -179,6 +180,7 @@ class AnthropicClient(
         val body = JSONObject().put("model", model).put("max_tokens", maxTokens).put("messages", messages)
         if (system.isNotBlank()) body.put("system", system)
         val res = Http.postJson("$base/messages", body, headers())
+        UsageMeter.record(model, res)
         val content = res.optJSONArray("content") ?: throw IOException("応答が空です")
         val text = (0 until content.length()).mapNotNull { i ->
             content.optJSONObject(i)?.takeIf { it.optString("type") == "text" }?.optString("text")
@@ -222,6 +224,7 @@ class GeminiClient(
             body.put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))))
         }
         val res = Http.postJson("$base/models/$id:generateContent", body, headers())
+        UsageMeter.record(id, res)
         val parts = res.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
         if (parts == null) {
             val reason = res.optJSONObject("promptFeedback")?.optString("blockReason").orEmpty()
@@ -279,6 +282,7 @@ class PerplexityAgentClient(
             body.put("tools", JSONArray().put(JSONObject().put("type", "web_search")))
         }
         val res = Http.postJson("$base/agent", body, headers())
+        UsageMeter.record(m, res)
         val output = res.optJSONArray("output") ?: throw IOException("応答が空です")
         val text = StringBuilder()
         val sources = ArrayList<Source>()
