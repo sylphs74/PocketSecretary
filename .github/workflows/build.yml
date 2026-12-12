@@ -69,7 +69,8 @@ jobs:
 
       # main / 手動実行のビルドは pre-release、v* タグは正式リリースとして公開
       - name: Publish GitHub Release
-        if: github.event_name != 'pull_request'
+        # 公開リポジトリ（PocketSecretary）では正式版（v で始まるタグ）だけをリリースする。main への push はビルドの確認だけ
+        if: github.event_name != 'pull_request' && (github.repository != 'sylphs74/PocketSecretary' || startsWith(github.ref, 'refs/tags/v'))
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
