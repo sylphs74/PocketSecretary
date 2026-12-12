@@ -59,4 +59,68 @@ object Glb {
         }
         return GlbInfo(null, emptyMap(), facesPlusZ = true)
     }
+
+    /**
+     * 描画用に素材を単純にした GLB を作る（形とテクスチャはそのまま）。
+     * - 光を受けない素材（KHR_materials_unlit・VRM の MToon）は、描画エンジンによっては何も描かれないので、ふつうの素材にする
+     * - 金属の素材は、まわりの景色の映り込みが無いと真っ黒になるので、金属らしさを抑える
+     * - 何もしないテクスチャの変換（KHR_texture_transform の初期値）は外す
+     */
+    fun forRendering(bytes: ByteArray): ByteArray {
+        val root = json(bytes)
+        val materials = root.optJSONArray("materials") ?: return bytes
+        for (i in 0 until materials.length()) {
+            val m = materials.optJSONObject(i) ?: continue
+            m.optJSONObject("extensions")?.let { ext ->
+                ext.remove("KHR_materials_unlit")
+                ext.remove("VRMC_materials_mtoon")
+                if (ext.length() == 0) m.remove("extensions")
+            }
+            val pbr = m.optJSONObject("pbrMetallicRoughness") ?: JSONObject().also { m.put("pbrMetallicRoughness", it) }
+            pbr.put("metallicFactor", minOf(pbr.optDouble("metallicFactor", 1.0), 0.2))
+            for (key in listOf("baseColorTexture", "metallicRoughnessTexture")) pbr.optJSONObject(key)?.let(::dropIdentityTransform)
+            for (key in listOf("normalTexture", "occlusionTexture", "emissiveTexture")) m.optJSONObject(key)?.let(::dropIdentityTransform)
+        }
+        for (key in listOf("extensionsUsed", "extensionsRequired")) {
+            val arr = root.optJSONArray(key) ?: continue
+            val kept = org.json.JSONArray()
+            for (i in 0 until arr.length()) {
+                val name = arr.optString(i)
+                if (name != "KHR_materials_unlit" && name != "VRMC_materials_mtoon") kept.put(name)
+            }
+            root.put(key, kept)
+        }
+        return withJson(bytes, root)
+    }
+
+    private fun dropIdentityTransform(tex: JSONObject) {
+        val ext = tex.optJSONObject("extensions") ?: return
+        val t = ext.optJSONObject("KHR_texture_transform") ?: return
+        val off = t.optJSONArray("offset")
+        val scale = t.optJSONArray("scale")
+        val identity = (off == null || (off.optDouble(0, 0.0) == 0.0 && off.optDouble(1, 0.0) == 0.0)) &&
+            (scale == null || (scale.optDouble(0, 1.0) == 1.0 && scale.optDouble(1, 1.0) == 1.0)) &&
+            t.optDouble("rotation", 0.0) == 0.0 && !t.has("texCoord")
+        if (!identity) return
+        ext.remove("KHR_texture_transform")
+        if (ext.length() == 0) tex.remove("extensions")
+    }
+
+    /** JSON の部分だけを差し替えた GLB（バイナリの部分はそのまま）。 */
+    private fun withJson(bytes: ByteArray, root: JSONObject): ByteArray {
+        val b = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        val oldLen = b.getInt(12)
+        val rest = bytes.copyOfRange(20 + oldLen, bytes.size) // BIN チャンク（ヘッダー付き）
+        // Android の org.json は「/」を「\/」と書くが、描画エンジンの glTF 読み込み（cgltf）は文字列のエスケープを戻さずに比べるため、
+        // "image\/png" が画像の種類として認識されずテクスチャが真っ黒になる。元の「/」に戻す
+        var json = root.toString().replace("\\/", "/").toByteArray(Charsets.UTF_8)
+        val pad = (4 - json.size % 4) % 4
+        if (pad > 0) json += ByteArray(pad) { ' '.code.toByte() }
+        val total = 12 + 8 + json.size + rest.size
+        val out = ByteBuffer.allocate(total).order(ByteOrder.LITTLE_ENDIAN)
+        out.putInt(MAGIC).putInt(2).putInt(total)
+        out.putInt(json.size).putInt(JSON_CHUNK).put(json)
+        out.put(rest)
+        return out.array()
+    }
 }

@@ -141,24 +141,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             modelImporting.value = true
             runCatching {
-                val app = getApplication<Application>()
-                val bytes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    app.contentResolver.openInputStream(uri)?.use { input ->
-                        val out = java.io.ByteArrayOutputStream()
-                        val buf = ByteArray(1 shl 16)
-                        while (true) {
-                            val n = input.read(buf)
-                            if (n < 0) break
-                            out.write(buf, 0, n)
-                            if (out.size() > 200 * 1024 * 1024) throw java.io.IOException("ファイルが大きすぎます（200MB まで）")
-                        }
-                        out.toByteArray()
-                    } ?: throw java.io.IOException("ファイルを開けませんでした")
-                }
-                val bmp = io.github.sylphs74.pocketsecretary.mascot.ModelRenderer.render(bytes)
-                val png = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    java.io.File(app.cacheDir, "model-render.png").also { f -> f.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) } }
-                }
+                val png = renderModel(uri)
                 val m = c.mascots.create("Secretary", Uri.fromFile(png))
                 // 描いた画像は背景が透明な全身の画像なので、そのまま全身画像にする
                 c.generator.useSourceAsBase(m.id)
@@ -166,6 +149,42 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
             }.onSuccess { m ->
                 if (settings.value?.activeMascotId.isNullOrBlank()) update { it.copy(activeMascotId = m.id) }
                 onCreated(m.id)
+            }.onFailure { if (it !is CancellationException) message.value = "3D モデルから作れませんでした: ${it.message}" }
+            modelImporting.value = false
+        }
+    }
+
+    /** 3D モデルのファイルを読み、正面の全身を描いた PNG（背景透明）にする。 */
+    private suspend fun renderModel(uri: Uri): java.io.File {
+        val app = getApplication<Application>()
+        val bytes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            app.contentResolver.openInputStream(uri)?.use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(1 shl 16)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    out.write(buf, 0, n)
+                    if (out.size() > 200 * 1024 * 1024) throw java.io.IOException("ファイルが大きすぎます（200MB まで）")
+                }
+                out.toByteArray()
+            } ?: throw java.io.IOException("ファイルを開けませんでした")
+        }
+        val bmp = io.github.sylphs74.pocketsecretary.mascot.ModelRenderer.render(bytes)
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            java.io.File(app.cacheDir, "model-render.png").also { f -> f.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) } }
+        }
+    }
+
+    /** 編集中のポケットセクレタリーの画像を、3D モデル（VRM・GLB）を描いたものに替える（全身画像にもそのまま使う）。 */
+    fun replaceSourceFromModel(id: String, uri: Uri) {
+        if (modelImporting.value) return
+        viewModelScope.launch {
+            modelImporting.value = true
+            runCatching {
+                val png = renderModel(uri)
+                c.mascots.replaceSource(id, Uri.fromFile(png))
+                c.generator.useSourceAsBase(id)
             }.onFailure { if (it !is CancellationException) message.value = "3D モデルから作れませんでした: ${it.message}" }
             modelImporting.value = false
         }

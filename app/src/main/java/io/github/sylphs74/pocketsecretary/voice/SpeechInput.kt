@@ -158,6 +158,7 @@ class OpenAiVoiceInput(private val context: Context) {
                 .addFormDataPart("file", "voice.m4a", f.asRequestBody("audio/mp4".toMediaType()))
                 .build()
             val res = Http.postMultipart("https://api.openai.com/v1/audio/transcriptions", body, mapOf("Authorization" to "Bearer $key"))
+            io.github.sylphs74.pocketsecretary.llm.UsageMeter.record(s.sttModel.ifBlank { "gpt-4o-mini-transcribe" }, res, "音声", countCall = true)
             return res.optString("text").trim().ifBlank { throw IOException("聞き取れませんでした") }
         } finally {
             onState(ListenState.Idle)

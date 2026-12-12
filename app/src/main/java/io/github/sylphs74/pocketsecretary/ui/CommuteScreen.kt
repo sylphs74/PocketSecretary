@@ -355,8 +355,7 @@ private fun NearbyStationsButton(
         loading = true
         try {
             // 2km 以内に無ければ 5km まで広げる
-            val list = io.github.sylphs74.pocketsecretary.commute.Places.nearbyStations(p)
-                .ifEmpty { io.github.sylphs74.pocketsecretary.commute.Places.nearbyStations(p, 5_000) }
+            val list = io.github.sylphs74.pocketsecretary.commute.Places.nearbyStations(p, 5_000)
             if (list.isEmpty()) message("${title}の近く（5km 以内）に駅が見つかりませんでした。駅名を入れて登録してください") else found = list
         } catch (e: CancellationException) {
             throw e
@@ -393,7 +392,7 @@ private fun NearbyStationsButton(
                             )
                         }
                     }
-                    Text("駅の情報：© OpenStreetMap contributors（同じ場所でも会社ごとに駅名が違うことがあります。ふだん乗る会社の駅を選んでください）", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("駅の情報：${list.first().credit}（同じ場所でも会社ごとに駅名が違うことがあります。ふだん乗る路線の駅を選んでください）", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             },
             confirmButton = { TextButton(onClick = { found = null }) { Text("閉じる") } },

@@ -43,7 +43,7 @@ object ModelRenderer {
         val raw: Bitmap = suspendCancellableCoroutine { cont ->
             handler.post {
                 try {
-                    renderOnThread(bytes, info, 1024, 1536) { bmp, err ->
+                    renderOnThread(Glb.forRendering(bytes), info, 1024, 1536) { bmp, err ->
                         if (err != null) cont.resumeWithException(err) else cont.resume(bmp!!)
                     }
                 } catch (t: Throwable) {
@@ -178,7 +178,8 @@ object ModelRenderer {
                 }
                 return false
             }
-            fun clear(v: Double) = renderer.setClearOptions(Renderer.ClearOptions().apply { clear = true; clearColor = doubleArrayOf(v, v, v, 1.0) })
+            // 背景は透明（黒い背景などを塗ると、端末によってはモデルの色まで暗くなる）
+            renderer.setClearOptions(Renderer.ClearOptions().apply { clear = true; clearColor = doubleArrayOf(0.0, 0.0, 0.0, 0.0) })
             /** 1 枚描いて buf に読み取る（読み終わると onRead）。 */
             fun shot(buf: ByteBuffer, onRead: () -> Unit) {
                 if (!begin()) throw IOException("描画を始められませんでした（端末の GPU が応答しません）")
@@ -189,7 +190,6 @@ object ModelRenderer {
             }
 
             // テクスチャの準備のため数回描いておく
-            clear(0.0)
             repeat(3) {
                 if (begin()) {
                     renderer.render(view)
@@ -205,13 +205,8 @@ object ModelRenderer {
             shot(probe) {}
             camera.setProjection(Camera.Projection.ORTHO, -halfW, halfW, -halfH, halfH, 0.01, dist * 3)
 
-            // 黒と白の背景で 1 枚ずつ描き、その差から透明度を求める（素材によっては透明度を正しく書かないため）
-            val onBlack = ByteBuffer.allocateDirect(w * h * 4)
-            clear(0.0)
-            shot(onBlack) {}
-            clear(1.0)
             shot(buffer) {
-                val result = runCatching { toBitmap(onBlack, buffer, w, h, bottomUp = contentAtEnd(probe, w, h)) }
+                val result = runCatching { toBitmap(buffer, w, h, bottomUp = contentAtEnd(probe, w, h)) }
                 cleanup(asset)
                 done(result.getOrNull(), result.exceptionOrNull())
             }
@@ -258,7 +253,7 @@ object ModelRenderer {
 
     /**
      * 向きを調べる 1 枚（モデルを画面の上の端に寄せたもの）で、モデルが写っているのがバッファの後ろ（下から上の順）か。
-     * 背景は黒なので、黒でない画素の行の平均で判断する。
+     * 背景は透明なので、色か透明度のある画素の行の平均で判断する。
      */
     private fun contentAtEnd(buf: ByteBuffer, w: Int, h: Int): Boolean {
         val px = ByteArray(w * h * 4)
@@ -271,7 +266,7 @@ object ModelRenderer {
             var x = 0
             while (x < w) {
                 val i = (y * w + x) * 4
-                if ((px[i].toInt() and 0xFF) + (px[i + 1].toInt() and 0xFF) + (px[i + 2].toInt() and 0xFF) > 24) row++
+                if ((px[i].toInt() and 0xFF) + (px[i + 1].toInt() and 0xFF) + (px[i + 2].toInt() and 0xFF) + (px[i + 3].toInt() and 0xFF) > 24) row++
                 x += 2
             }
             sum += row.toLong() * y
@@ -281,28 +276,14 @@ object ModelRenderer {
         return n == 0L || sum / n >= h / 2
     }
 
-    /**
-     * 黒い背景と白い背景で描いた 2 枚から、透明度付きの Bitmap を作る。
-     * 白 − 黒 の差が大きいほど透けている（差 0 = 不透明、差 255 = 背景だけ）。色は黒い背景の方（＝乗算済みの色）を使う。
-     */
-    private fun toBitmap(onBlack: ByteBuffer, onWhite: ByteBuffer, w: Int, h: Int, bottomUp: Boolean): Bitmap {
-        val b = ByteArray(w * h * 4)
-        val wt = ByteArray(w * h * 4)
-        onBlack.rewind(); onBlack.get(b)
-        onWhite.rewind(); onWhite.get(wt)
-        val out = ByteArray(b.size)
-        val row = w * 4
-        for (y in 0 until h) {
-            val sy = if (bottomUp) h - 1 - y else y
-            for (x in 0 until w) {
-                val i = sy * row + x * 4
-                val o = y * row + x * 4
-                var d = 0
-                for (c in 0..2) d = maxOf(d, (wt[i + c].toInt() and 0xFF) - (b[i + c].toInt() and 0xFF))
-                val a = (255 - d).coerceIn(0, 255)
-                for (c in 0..2) out[o + c] = minOf(b[i + c].toInt() and 0xFF, a).toByte()
-                out[o + 3] = a.toByte()
-            }
+    /** 読み取った画素（乗算済みアルファ）を Bitmap に。bottomUp なら上下を入れ替える。 */
+    private fun toBitmap(buf: ByteBuffer, w: Int, h: Int, bottomUp: Boolean): Bitmap {
+        val src = ByteArray(w * h * 4)
+        buf.rewind()
+        buf.get(src)
+        val out = if (!bottomUp) src else ByteArray(src.size).also { dst ->
+            val row = w * 4
+            for (y in 0 until h) System.arraycopy(src, (h - 1 - y) * row, dst, y * row, row)
         }
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         bmp.copyPixelsFromBuffer(ByteBuffer.wrap(out))

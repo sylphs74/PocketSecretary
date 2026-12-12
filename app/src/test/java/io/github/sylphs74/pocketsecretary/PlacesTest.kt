@@ -29,4 +29,19 @@ class PlacesTest {
         val d = Places.distanceM(35.6812, 139.7671, 35.6896, 139.7006)
         assertTrue(d in 5_500..6_500)
     }
+
+    @Test fun heartRails() {
+        val o = JSONObject(
+            """{"response":{"station":[
+              {"name":"京王多摩センター","line":"京王相模原線","x":139.4243,"y":35.6252},
+              {"name":"多摩センター","line":"多摩都市モノレール線","x":139.4239,"y":35.6243},
+              {"name":"唐木田","line":"小田急多摩線","x":139.4115,"y":35.6176},
+              {"name":"多摩センター","line":"多摩都市モノレール線","x":139.4239,"y":35.6243}
+            ]}}""",
+        )
+        val r = Places.parseHeartRails(o, 35.6180, 139.4120)
+        assertEquals(listOf("唐木田", "多摩センター", "京王多摩センター"), r.map { it.station.name })
+        assertEquals(listOf("多摩都市モノレール線"), r[1].operators)
+        assertEquals(Places.HEARTRAILS_CREDIT, r[0].credit)
+    }
 }

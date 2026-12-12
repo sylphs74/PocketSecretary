@@ -46,8 +46,11 @@ object UsageMeter {
     fun init(context: Context) {
     }
 
-    /** 応答の JSON から使用量を読んで記録する（分類は呼び出し側の UsageTag。無ければ「その他」）。 */
-    suspend fun record(model: String, response: JSONObject?) {
+    /**
+     * 応答の JSON から使用量を読んで記録する（分類は category、無ければ呼び出し側の UsageTag、それも無ければ「その他」）。
+     * countCall なら、トークン数が返ってこない呼び出し（読み上げなど）も回数だけ数える。
+     */
+    suspend fun record(model: String, response: JSONObject?, category: String? = null, countCall: Boolean = false) {
     }
 
 }

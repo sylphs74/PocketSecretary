@@ -45,14 +45,57 @@ object Places {
             .distinct()
             .joinToString("")
 
-    /** 近くの駅：駅・距離（m）・運営会社（分かるものだけ）。 */
-    data class Nearby(val station: Station, val distanceM: Int, val operators: List<String>)
+    /** 近くの駅：駅・距離（m）・路線または運営会社（分かるものだけ）・情報の出典。 */
+    data class Nearby(val station: Station, val distanceM: Int, val operators: List<String>, val credit: String = OSM_CREDIT)
+
+    const val OSM_CREDIT = "© OpenStreetMap contributors"
+    const val HEARTRAILS_CREDIT = "HeartRails Express"
+
+    /**
+     * 近くの駅を近い順に返す。日本の駅は HeartRails Express（駅データの無料 API。API キー不要）で調べ、
+     * 使えないときや見つからないときは OpenStreetMap で調べる。
+     */
+    suspend fun nearbyStations(p: Place, radiusM: Int = 2_000): List<Nearby> {
+        val hr = runCatching { heartRails(p) }.getOrNull()
+        if (!hr.isNullOrEmpty()) {
+            val within = hr.filter { it.distanceM <= radiusM }
+            // 範囲内に無くても、いちばん近い駅がそれほど遠くなければ出す（郊外では駅が遠い）
+            return within.ifEmpty { hr.filter { it.distanceM <= 5_000 } }
+        }
+        return overpass(p, radiusM)
+    }
+
+    private suspend fun heartRails(p: Place): List<Nearby> = withContext(Dispatchers.IO) {
+        val url = "https://express.heartrails.com/api/json?method=getStations&x=${p.lon}&y=${p.lat}"
+        val o = withTimeout(10_000) { Http.getJson(url, mapOf("User-Agent" to "PocketSecretary/2.0 (Android)")) }
+        parseHeartRails(o, p.lat, p.lon)
+    }
+
+    /** HeartRails Express の結果を読む（同じ名前の駅は 1 つにまとめ、路線を並べる。単体テスト用に公開）。 */
+    fun parseHeartRails(o: JSONObject, lat: Double, lon: Double): List<Nearby> {
+        val arr = o.optJSONObject("response")?.optJSONArray("station") ?: return emptyList()
+        val best = LinkedHashMap<String, Pair<Station, Int>>()
+        val lines = HashMap<String, LinkedHashSet<String>>()
+        for (i in 0 until arr.length()) {
+            val e = arr.optJSONObject(i) ?: continue
+            val name = e.optString("name").trim().removeSuffix("駅")
+            val sl = e.optDouble("y", Double.NaN)
+            val so = e.optDouble("x", Double.NaN)
+            if (name.isBlank() || sl.isNaN() || so.isNaN()) continue
+            val d = distanceM(lat, lon, sl, so)
+            val cur = best[name]
+            if (cur == null || d < cur.second) best[name] = Station(name, sl, so) to d
+            e.optString("line").trim().takeIf { it.isNotEmpty() }?.let { lines.getOrPut(name) { LinkedHashSet() }.add(it) }
+        }
+        return best.entries.sortedBy { it.value.second }
+            .map { (name, v) -> Nearby(v.first, v.second, lines[name]?.toList().orEmpty(), HEARTRAILS_CREDIT) }
+    }
 
     /**
      * 近くの駅（OpenStreetMap の Overpass API。API キー不要）を、近い順に返す。
      * 同じ名前の駅（路線ごとに別の点になっている）は、いちばん近いものにまとめ、運営会社を並べる。
      */
-    suspend fun nearbyStations(p: Place, radiusM: Int = 2_000): List<Nearby> = coroutineScope {
+    private suspend fun overpass(p: Place, radiusM: Int): List<Nearby> = coroutineScope {
         // 駅は点（node）のほか、駅舎の形（way・relation）で登録されていることもあるので、中心の位置で受け取る
         val a = "around:$radiusM,${p.lat},${p.lon}"
         val q = "[out:json][timeout:12];(" +
@@ -76,7 +119,9 @@ object Places {
                 .onSuccess { o -> jobs.forEach { it.cancel() }; return@coroutineScope parseStations(o, p.lat, p.lon) }
                 .onFailure { last = it }
         }
-        throw IOException("近くの駅を調べられませんでした（${last?.message ?: "接続できません"}）")
+        // サーバーが混んでいると、JSON ではなく HTML のエラーページが返る
+        val reason = last?.message?.takeIf { !it.contains("<") }?.take(80) ?: "地図のサーバーが混んでいます"
+        throw IOException("近くの駅を調べられませんでした（$reason）。少し待ってからもう一度お試しください")
     }
 
     private val SERVERS = listOf(

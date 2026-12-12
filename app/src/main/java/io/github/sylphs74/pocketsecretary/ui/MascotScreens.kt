@@ -198,6 +198,11 @@ fun MascotEditorScreen(vm: SettingsViewModel, id: String, onBack: () -> Unit, on
     val sourcePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         uri?.let { vm.replaceSourceImage(id, it) { askRebuild = true } }
     }
+    // 3D モデル（VRM・GLB）から登録し直す
+    val sourceModelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let { vm.replaceSourceFromModel(id, it) }
+    }
+    val modelBusy by vm.modelImporting.collectAsStateWithLifecycle()
     if (askRebuild) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { askRebuild = false },
@@ -258,7 +263,12 @@ fun MascotEditorScreen(vm: SettingsViewModel, id: String, onBack: () -> Unit, on
                             Text(if (m.baseFile.isFile) "AI で作り直す" else "AI で全身を作る")
                         }
                     }
-                    TextButton(onClick = { vm.c.generator.useSourceAsBase(id) }, enabled = !gen.baseBusy) { Text("登録した画像をそのまま使う") }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = { vm.c.generator.useSourceAsBase(id) }, enabled = !gen.baseBusy) { Text("登録した画像をそのまま使う") }
+                        TextButton(onClick = { sourceModelPicker.launch(arrayOf("*/*")) }, enabled = !gen.baseBusy && !modelBusy) {
+                            Text(if (modelBusy) "3D を描いています…" else "3D から登録し直す")
+                        }
+                    }
 
                     gen.message?.let { text ->
                         Text(

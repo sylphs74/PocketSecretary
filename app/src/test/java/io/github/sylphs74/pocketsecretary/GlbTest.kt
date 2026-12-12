@@ -44,4 +44,23 @@ class GlbTest {
     @Test fun notGlb() {
         assertFalse(Glb.isGlb("{\"asset\":{}}".toByteArray()))
     }
+
+    @Test fun forRendering() {
+        val src = glb("""{"asset":{"version":"2.0"},"images":[{"mimeType":"image/png","bufferView":0}],"extensionsUsed":["KHR_materials_unlit","VRMC_materials_mtoon","KHR_texture_transform"],
+            "materials":[{"pbrMetallicRoughness":{"metallicFactor":1,"baseColorTexture":{"index":0,"extensions":{"KHR_texture_transform":{"offset":[0,0],"scale":[1,1]}}}},
+            "extensions":{"KHR_materials_unlit":{},"VRMC_materials_mtoon":{}}},
+            {"pbrMetallicRoughness":{"baseColorTexture":{"index":0,"extensions":{"KHR_texture_transform":{"offset":[0.5,0],"scale":[1,1]}}}}}]}""")
+        val out = Glb.forRendering(src)
+        val j = Glb.json(out)
+        val m0 = j.getJSONArray("materials").getJSONObject(0)
+        assertFalse(m0.has("extensions"))
+        assertEquals(0.2, m0.getJSONObject("pbrMetallicRoughness").getDouble("metallicFactor"), 1e-9)
+        assertFalse(m0.getJSONObject("pbrMetallicRoughness").getJSONObject("baseColorTexture").has("extensions"))
+        // 初期値でない変換は残す
+        assertTrue(j.getJSONArray("materials").getJSONObject(1).getJSONObject("pbrMetallicRoughness").getJSONObject("baseColorTexture").has("extensions"))
+        assertEquals(listOf("KHR_texture_transform"), (0 until j.getJSONArray("extensionsUsed").length()).map { j.getJSONArray("extensionsUsed").getString(it) })
+        assertFalse(String(out, Charsets.UTF_8).contains("\\/"))
+        assertEquals(0, out.size % 4)
+        assertEquals(out.size, ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN).getInt(8))
+    }
 }

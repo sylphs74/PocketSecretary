@@ -1,5 +1,6 @@
 package io.github.sylphs74.pocketsecretary.image
 
+import io.github.sylphs74.pocketsecretary.llm.UsageMeter
 import android.graphics.Bitmap
 import android.util.Base64
 import io.github.sylphs74.pocketsecretary.data.AppSettings
@@ -27,6 +28,9 @@ object ImageGenerators {
     }
 }
 
+/** 使用量の記録での分類（マスコットの画像づくり・服の範囲づくり）。 */
+private const val CATEGORY = "画像の作成"
+
 /** OpenAI Image API（POST /v1/images/edits、GPT Image 系）。 */
 class OpenAiImageGenerator(private val apiKey: String, private val model: String) : ImageGenerator {
     override val name = "OpenAI"
@@ -42,6 +46,7 @@ class OpenAiImageGenerator(private val apiKey: String, private val model: String
             .addFormDataPart("image[]", "reference.png", png.toRequestBody("image/png".toMediaType()))
             .build()
         val res = Http.postMultipart("https://api.openai.com/v1/images/edits", body, mapOf("Authorization" to "Bearer $apiKey"))
+        UsageMeter.record(model, res, CATEGORY, countCall = true)
         val item = res.optJSONArray("data")?.optJSONObject(0) ?: throw IOException("画像が返ってきませんでした")
         val b64 = item.optString("b64_json")
         if (b64.isBlank()) throw IOException("画像データがありません")
@@ -73,6 +78,7 @@ class GeminiImageGenerator(private val apiKey: String, private val model: String
             body,
             mapOf("x-goog-api-key" to apiKey),
         )
+        UsageMeter.record(id, res, CATEGORY, countCall = true)
         val outParts = res.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
         var note = ""
         if (outParts != null) {

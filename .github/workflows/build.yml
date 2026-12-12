@@ -4,7 +4,16 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
+    # 説明・記録・公開用の文書だけの変更ではビルドしない（タグの push は常にビルドする）
+    paths-ignore:
+      - "docs/**"
+      - "publish/**"
+      - "**.md"
   pull_request:
+    paths-ignore:
+      - "docs/**"
+      - "publish/**"
+      - "**.md"
   workflow_dispatch:
 
 jobs:

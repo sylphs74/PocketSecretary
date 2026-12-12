@@ -102,6 +102,8 @@ class SpeechOutput(private val context: Context) {
             .put("response_format", "mp3")
         if (s.ttsInstructions.isNotBlank()) body.put("instructions", s.ttsInstructions)
         val bytes = Http.postJsonForBytes("https://api.openai.com/v1/audio/speech", body, mapOf("Authorization" to "Bearer $key"))
+        // 読み上げはトークン数が返ってこないので回数だけ数える
+        io.github.sylphs74.pocketsecretary.llm.UsageMeter.record(s.ttsModel.ifBlank { "gpt-4o-mini-tts" }, null, "音声", countCall = true)
         val f = File(context.cacheDir, "tts.mp3")
         withContext(Dispatchers.IO) { f.writeBytes(bytes) }
         withContext(Dispatchers.Main) {
