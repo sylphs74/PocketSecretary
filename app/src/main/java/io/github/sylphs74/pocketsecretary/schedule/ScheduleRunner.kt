@@ -50,10 +50,13 @@ class ScheduleRunner(
                     val st = ses.settings
                     // 定期実行で AI（コネクター）を明示的に指定していればそれを、なければ常駐中のキャラクターの接続先を使う（失敗しても切り替えない）
                     // 以前の版は会社（Provider）の名前で覚えていたので、コネクターの id に読み替える
-                    val explicitId = s.provider.takeIf { it.isNotBlank() }?.let { io.github.sylphs74.pocketsecretary.core.connector.AiConnectorRegistry.BY_PROVIDER[it] ?: it }
+                    // 個別の指定が無ければ、定期実行の既定の AI・モデル（設定）を使う
+                    val useDefault = s.provider.isBlank()
+                    val explicitId = (if (useDefault) st.scheduleProvider else s.provider).takeIf { it.isNotBlank() }
+                        ?.let { io.github.sylphs74.pocketsecretary.core.connector.AiConnectorRegistry.BY_PROVIDER[it] ?: it }
                     val composition = (context.applicationContext as io.github.sylphs74.pocketsecretary.PocketSecretaryApp).container.composition
                     // モデルの指定があればそのモデルで（AI が会話と同じなら、会話の接続先のモデルだけを変える）
-                    val explicitModel = s.model.trim()
+                    val explicitModel = s.model.trim().ifEmpty { if (useDefault) st.scheduleModel.trim() else "" }
                     val def = (explicitId ?: composition.connectionOf(ses.mascot, st).connector.takeIf { explicitModel.isNotEmpty() })
                         ?.let { composition.connectors.get(it) }
                     val web = ses.mascot?.moduleOn(io.github.sylphs74.pocketsecretary.core.character.CharacterModule.WEB_RESEARCH) ?: true

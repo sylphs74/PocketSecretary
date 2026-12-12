@@ -80,6 +80,9 @@ data class AppSettings(
     val historyTurns: Int = 10,
     /** 会話をポケットセクレタリー全員で共有する（切り替えても続きから話せる。話し方は切り替えた先のもの）。 */
     val sharedHistory: Boolean = false,
+    /** 定期実行の既定の AI（空なら会話と同じ）とモデル（空ならその AI の既定。会話と同じ AI なら裏方のモデル）。個別の指定が優先。 */
+    val scheduleProvider: String = "",
+    val scheduleModel: String = "",
 
     // 画像生成
     val imageProvider: ImageProvider = ImageProvider.OPENAI,

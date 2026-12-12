@@ -22,7 +22,7 @@ object ScheduleActions {
         if (connectors.isNotEmpty()) appendLine("  AI 接続コネクター: " + connectors.joinToString("、") { "${it.id}（${it.name}）" })
         appendLine("  例: <<ACTION {\"type\":\"schedule_add\",\"title\":\"朝のニュース\",\"kind\":\"ai\",\"content\":\"今日の主要ニュースを3つ教えて\",\"repeat\":\"daily\",\"time\":\"07:00\"}>>")
         appendLine("  model（使うモデル）も、利用者がモデル名を言ったときだけ書く（例: \"gpt-5-mini\"）。書かなければその AI の既定のモデル。")
-        appendLine("- schedule_update {id, title?, content?, time?, provider?, model?}: 一部を変える（provider を \"\" にすると、会話と同じ AI に戻す。model を \"\" にすると既定のモデルに戻す）")
+        appendLine("- schedule_update {id, title?, content?, time?, provider?, model?}: 一部を変える（provider を \"\" にすると、既定の AI に戻す。model を \"\" にすると既定のモデルに戻す）")
         appendLine("- schedule_delete {id}: 削除する")
         appendLine("- schedule_toggle {id, enabled}: 有効 / 無効を切り替える")
         if (list.isEmpty()) {
@@ -33,7 +33,7 @@ object ScheduleActions {
                 val next = if (s.enabled && s.nextRun > 0) "次回 ${Schedule.formatTime(s.nextRun)}" else "停止中"
                 val ai = if (s.kind == ScheduleKind.AI) {
                     val id = s.provider.takeIf { it.isNotBlank() }?.let { BY_PROVIDER[it] ?: it }
-                    " 使う AI: " + (id?.let { i -> connectors.firstOrNull { it.id == i }?.name ?: i } ?: "会話と同じ") + (s.model.takeIf { it.isNotBlank() }?.let { "（モデル $it）" } ?: "") + " 内容: ${s.content.take(60)}"
+                    " 使う AI: " + (id?.let { i -> connectors.firstOrNull { it.id == i }?.name ?: i } ?: "既定") + (s.model.takeIf { it.isNotBlank() }?.let { "（モデル $it）" } ?: "") + " 内容: ${s.content.take(60)}"
                 } else ""
                 val last = if (s.lastRun > 0) "、前回 ${Schedule.formatTime(s.lastRun)} ${if (s.lastOk) "成功" else "失敗"}" else ""
                 appendLine("- id=${s.id}「${s.title}」${s.kind.label} ${s.describe()}（$next$last）$ai")
@@ -76,14 +76,14 @@ object ScheduleActions {
             "anthropic" -> "claude"
             else -> p.lowercase()
         }
-        val def = all.firstOrNull { it.id == id } ?: return "" to "「$raw」という AI は無いので、会話と同じ AI を使います"
+        val def = all.firstOrNull { it.id == id } ?: return "" to "「$raw」という AI は無いので、定期実行の既定の AI を使います"
         val said = (context.applicationContext as PocketSecretaryApp).container.assistant.messages.value
             .lastOrNull { it.kind == "user" }?.text.orEmpty().lowercase()
         val words = (listOf(def.id) + def.name.split(Regex("[^\\p{L}\\p{N}]+")) + ALIASES[def.id].orEmpty())
             .map { it.lowercase() }
             .filter { (it.length >= 3 || it.any { c -> c.code > 0x3000 }) && it !in GENERIC }
         return if (words.any { it.isNotBlank() && said.contains(it) }) def.id to null
-        else "" to "使う AI は指定が無かったので、会話と同じ AI（接続先）にしました"
+        else "" to "使う AI は指定が無かったので、定期実行の既定の AI にしました"
     }
 
     /** モデル名は、利用者が最後の発言でその名前を言ったときだけ受け付ける（AI が自分の判断でモデルを選ばないように）。 */

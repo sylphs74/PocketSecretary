@@ -27,6 +27,8 @@ class SettingsRepository(private val context: Context) {
         val allowActions = booleanPreferencesKey("allow_actions")
         val historyTurns = intPreferencesKey("history_turns")
         val sharedHistory = booleanPreferencesKey("shared_history")
+        val scheduleProvider = stringPreferencesKey("schedule_provider")
+        val scheduleModel = stringPreferencesKey("schedule_model")
         val imageProvider = stringPreferencesKey("image_provider")
         val openAiImageModel = stringPreferencesKey("openai_image_model")
         val geminiImageModel = stringPreferencesKey("gemini_image_model")
@@ -139,6 +141,8 @@ class SettingsRepository(private val context: Context) {
             allowActions = p[K.allowActions] ?: d.allowActions,
             historyTurns = p[K.historyTurns] ?: d.historyTurns,
             sharedHistory = p[K.sharedHistory] ?: d.sharedHistory,
+            scheduleProvider = p[K.scheduleProvider] ?: d.scheduleProvider,
+            scheduleModel = p[K.scheduleModel] ?: d.scheduleModel,
             imageProvider = p.enum(K.imageProvider, d.imageProvider),
             openAiImageModel = p[K.openAiImageModel] ?: d.openAiImageModel,
             geminiImageModel = p[K.geminiImageModel] ?: d.geminiImageModel,
@@ -194,6 +198,8 @@ class SettingsRepository(private val context: Context) {
         p[K.allowActions] = s.allowActions
         p[K.historyTurns] = s.historyTurns
         p[K.sharedHistory] = s.sharedHistory
+        p[K.scheduleProvider] = s.scheduleProvider
+        p[K.scheduleModel] = s.scheduleModel
         p[K.imageProvider] = s.imageProvider.name
         p[K.openAiImageModel] = s.openAiImageModel
         p[K.geminiImageModel] = s.geminiImageModel

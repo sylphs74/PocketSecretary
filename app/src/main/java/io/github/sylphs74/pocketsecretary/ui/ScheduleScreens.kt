@@ -66,6 +66,7 @@ import io.github.sylphs74.pocketsecretary.ui.components.BackTopBar
 import io.github.sylphs74.pocketsecretary.ui.components.NavRow
 import io.github.sylphs74.pocketsecretary.ui.components.RadioRow
 import io.github.sylphs74.pocketsecretary.ui.components.SectionHeader
+import io.github.sylphs74.pocketsecretary.ui.components.SettingTextField
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.time.Instant
@@ -106,13 +107,15 @@ fun ScheduleListScreen(vm: SettingsViewModel, onEdit: (String) -> Unit, onAiResu
             }
             item {
                 Text(
-                    "会話で「毎朝 7 時に今日のニュースを教えて」「平日 18 時に退勤を知らせて」のように頼んでも登録できます。",
+                    "会話で「毎朝 7 時に今日のニュースを教えて」「平日 18 時に退勤を知らせて」のように頼んでも登録できます。" +
+                        "AI・モデルを指定しない定期実行で使う既定の AI・モデルは、「API キーと共通設定」で決めます。",
                     Modifier.padding(16.dp, 8.dp),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             item { NavRow("連携 AI から届いた結果", "ChatGPT などのタスクの結果（通知） ${results.size} 件", onAiResults) }
+
             item { SectionHeader("登録済み") }
             if (list.isEmpty()) {
                 item { Text("まだありません", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -134,6 +137,48 @@ fun ScheduleListScreen(vm: SettingsViewModel, onEdit: (String) -> Unit, onAiResu
             item { Box(Modifier.size(96.dp)) }
         }
     }
+}
+
+/** 定期実行の既定の AI・モデル（個別に指定していない定期実行で使う）。共通設定の画面に置く。 */
+@Composable
+internal fun ScheduleDefaults(vm: SettingsViewModel) {
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val st = settings ?: return
+    val comp = vm.c.composition
+    val mascot = vm.c.mascots.active(st.activeMascotId)
+    val id = st.scheduleProvider.takeIf { it.isNotBlank() }?.let { io.github.sylphs74.pocketsecretary.core.connector.AiConnectorRegistry.BY_PROVIDER[it] ?: it }
+    val conn = comp.connectionOf(mascot, st)
+    val def = (id ?: conn.connector).let { comp.connectors.get(it) }
+    val fallback = when {
+        def == null -> ""
+        id != null -> comp.defaultModel(def, st)
+        else -> conn.backgroundModel.trim().ifBlank { comp.modelOf(conn, st) }
+    }
+    SectionHeader("定期実行の既定の AI・モデル")
+    Text(
+        "AI に質問する定期実行で、AI・モデルを個別に指定していないときに使います（会話から登録した定期実行も同じ）。",
+        Modifier.padding(horizontal = 16.dp),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    FlowRow(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FilterChip(selected = id == null, onClick = { vm.update { it.copy(scheduleProvider = "", scheduleModel = "") } }, label = { Text("会話と同じ") })
+        vm.c.aiConnectors.list.value.forEach { d ->
+            FilterChip(
+                selected = id == d.id,
+                // AI を替えたら、前の AI のモデル名は使えないので空に戻す
+                onClick = { if (id != d.id) vm.update { it.copy(scheduleProvider = d.id, scheduleModel = "") } },
+                label = { Text(d.name) },
+            )
+        }
+    }
+    SettingTextField(
+        "モデル",
+        st.scheduleModel,
+        { v -> vm.update { it.copy(scheduleModel = v.trim()) } },
+        supporting = if (fallback.isBlank()) "空なら既定のモデル" else "空なら $fallback",
+        trailing = { if (def != null) ModelListButton(vm, def, mascot) { m -> vm.update { it.copy(scheduleModel = m) } } },
+    )
 }
 
 // ===================== 編集 =====================
@@ -214,7 +259,7 @@ fun ScheduleEditorScreen(vm: SettingsViewModel, id: String, onBack: () -> Unit) 
                     item {
                         Text("使う AI", Modifier.padding(16.dp, 8.dp, 16.dp, 0.dp), style = MaterialTheme.typography.labelMedium)
                         FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            FilterChip(selected = d.provider.isBlank(), onClick = { d = d.copy(provider = "") }, label = { Text("会話と同じ") })
+                            FilterChip(selected = d.provider.isBlank(), onClick = { d = d.copy(provider = "") }, label = { Text("既定") })
                             // 定期実行で使う AI 接続コネクター（以前の版の会社名で保存したものも同じものとして選ばれる）
                             vm.c.aiConnectors.list.value.forEach { def ->
                                 val selected = d.provider == def.id ||
@@ -229,11 +274,14 @@ fun ScheduleEditorScreen(vm: SettingsViewModel, id: String, onBack: () -> Unit) 
                         val st = settings
                         val comp = vm.c.composition
                         val mascot = st?.let { vm.c.mascots.active(it.activeMascotId) }
-                        val explicitId = d.provider.takeIf { it.isNotBlank() }?.let { io.github.sylphs74.pocketsecretary.core.connector.AiConnectorRegistry.BY_PROVIDER[it] ?: it }
+                        val useDefault = d.provider.isBlank()
+                        val explicitId = (if (useDefault) st?.scheduleProvider.orEmpty() else d.provider).takeIf { it.isNotBlank() }
+                            ?.let { io.github.sylphs74.pocketsecretary.core.connector.AiConnectorRegistry.BY_PROVIDER[it] ?: it }
                         val conn = st?.let { comp.connectionOf(mascot, it) }
                         val def = (explicitId ?: conn?.connector)?.let { comp.connectors.get(it) }
                         val fallback = when {
                             st == null || def == null -> ""
+                            useDefault && st.scheduleModel.isNotBlank() -> st.scheduleModel
                             explicitId != null -> comp.defaultModel(def, st)
                             else -> conn?.backgroundModel?.trim()?.ifBlank { null } ?: comp.modelOf(conn!!, st)
                         }

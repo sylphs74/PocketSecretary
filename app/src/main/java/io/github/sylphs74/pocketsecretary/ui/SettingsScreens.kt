@@ -133,6 +133,8 @@ fun AiSettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
                 )
             }
 
+            item { ScheduleDefaults(vm) }
+
             item { SectionHeader("画像生成（ポケットセクレタリー作成）") }
             ImageProvider.entries.forEach { p ->
                 item { RadioRow(p.label, null, s.imageProvider == p) { vm.update { it.copy(imageProvider = p) } } }
