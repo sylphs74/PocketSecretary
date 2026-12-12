@@ -227,16 +227,18 @@ class OpenAiConversationAdapter(
     private suspend fun parseResponse(o: JSONObject): ChatReply {
         runCatching { checkSize(o) }
         io.github.sylphs74.pocketsecretary.llm.UsageMeter.record(model, o)
-        val text = StringBuilder()
+        // 調べものの前後で、同じ文の返答（message）が 2 回出ることがあるので、同じものは 1 回だけにする
+        val messages = ArrayList<String>()
         val sources = ArrayList<Source>()
         val output = o.optJSONArray("output") ?: JSONArray()
         for (i in 0 until output.length()) {
             val item = output.optJSONObject(i) ?: continue
             if (item.optString("type") != "message") continue
             val content = item.optJSONArray("content") ?: continue
+            val msg = StringBuilder()
             for (j in 0 until content.length()) {
                 val part = content.optJSONObject(j) ?: continue
-                if (part.optString("type") == "output_text") text.append(part.optString("text"))
+                if (part.optString("type") == "output_text") msg.append(part.optString("text"))
                 val ann = part.optJSONArray("annotations") ?: continue
                 for (k in 0 until ann.length()) {
                     val a = ann.optJSONObject(k) ?: continue
@@ -244,7 +246,9 @@ class OpenAiConversationAdapter(
                     if (url.startsWith("http")) sources += Source(a.optString("title").ifBlank { url }, url)
                 }
             }
+            msg.toString().trim().takeIf { it.isNotEmpty() && it !in messages }?.let { messages += it }
         }
+        val text = StringBuilder(messages.joinToString("\n\n"))
         // 完了したのに文が無い（検索だけで終わった等）ときは空の返答を返し、呼び出し側で頼み直す
         if (text.isBlank() && o.optString("status") != "completed") throw IOException("応答が空です（status: ${o.optString("status")}）")
         // 本文の途中の出典は取り除き、最後にまとめて表示する

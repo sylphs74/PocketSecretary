@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Train
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
@@ -448,9 +449,11 @@ private fun MessageRow(m: ChatMessage, onExclude: () -> Unit, onCopy: (String) -
         ) {
             if (m.kind == "schedule") {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 4.dp)) {
-                    Icon(Icons.Filled.Schedule, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                    // 通勤の案内は定期実行ではないので、見出しを分ける
+                    val commute = commuteRoute(m.label)
+                    Icon(if (commute != null) Icons.Filled.Train else Icons.Filled.Schedule, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
                     Text(
-                        "定期実行: ${m.label}",
+                        commute?.let { (a, b) -> "通勤：$a → $b" } ?: "定期実行: ${m.label}",
                         Modifier.padding(start = 4.dp),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,

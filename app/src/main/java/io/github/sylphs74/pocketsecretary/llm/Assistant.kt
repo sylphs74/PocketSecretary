@@ -297,14 +297,8 @@ class Assistant(
         }
         reply ?: return
         currentCoroutineContext().ensureActive()
-        // OpenAI 側で会話を新しく始めたときは記録に残す（会話を覚えていないときの確認用）
-        (ses.adapter as? io.github.sylphs74.pocketsecretary.core.adapter.OpenAiConversationAdapter)?.takeIf { it.startedNewConversation }?.let {
-            if (quietNewConversation) quietNewConversation = false
-            else post(ChatMessage("action", "OpenAI 側で新しい会話を始めました（直近のやりとりを引き継ぎました）"))
-        }
-        (ses.adapter as? io.github.sylphs74.pocketsecretary.core.adapter.OpenAiConversationAdapter)?.takeIf { it.rotated }?.let {
-            post(ChatMessage("action", "OpenAI 側の会話が長くなったので、次の発言から新しい会話にします（利用料を抑えるため。直近のやりとりは引き継ぎます）"))
-        }
+        // OpenAI 側の会話を新しくしたこと（初回・長くなったとき）は内部の都合なので、会話には出さない
+        quietNewConversation = false
 
         val (text, allActions) = DeviceActions.extract(reply.text)
         // 通勤の行き先の変更（会話で「○○駅へ」と言われたとき）はアプリの中だけの操作なので、端末操作の許可に関係なく行う
