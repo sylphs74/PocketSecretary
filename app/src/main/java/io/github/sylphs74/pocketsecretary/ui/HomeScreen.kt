@@ -1,13 +1,9 @@
 package io.github.sylphs74.pocketsecretary.ui
 
 import android.Manifest
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import android.net.Uri
 import android.provider.Settings
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -21,8 +17,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -60,7 +54,6 @@ import io.github.sylphs74.pocketsecretary.AppExit
 import io.github.sylphs74.pocketsecretary.chat.ChatActivity
 import io.github.sylphs74.pocketsecretary.notify.AiNotificationListener
 import io.github.sylphs74.pocketsecretary.mascot.MascotBus
-import io.github.sylphs74.pocketsecretary.overlay.InputFieldLocator
 import io.github.sylphs74.pocketsecretary.overlay.StateMonitor
 import io.github.sylphs74.pocketsecretary.ui.components.NavRow
 import io.github.sylphs74.pocketsecretary.ui.components.SectionHeader
@@ -87,10 +80,7 @@ fun HomeScreen(vm: SettingsViewModel, onNavigate: (String) -> Unit) {
     val usageOk = remember(tick) { StateMonitor.hasUsageAccess(context) }
     val notifOk = remember(tick) { ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED }
     val notifyOk = remember(tick) { AiNotificationListener.isEnabled(context) }
-    val locatorOk = remember(tick) { InputFieldLocator.isEnabled(context) }
-    val residentHidden = remember(tick) { io.github.sylphs74.pocketsecretary.overlay.MascotService.residentHidden(context) }
     val micOk = remember(tick) { ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }
-    val perm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { tick++ }
 
     var preview by remember { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(mascot?.id, mascot?.version, mood.pose) {
@@ -152,39 +142,17 @@ fun HomeScreen(vm: SettingsViewModel, onNavigate: (String) -> Unit) {
                 }
             }
 
-            item { SectionHeader("権限") }
+            // 権限はサブメニューに。必須の権限（重ねて表示）が無いときだけ目立たせる
             item {
-                PermissionRow("他のアプリの上に重ねて表示", "フローティング表示に必要", overlayOk) {
-                    context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}")))
-                }
-            }
-            item {
-                PermissionRow("使用状況へのアクセス", "使っているアプリで「スマホを見る / 仕事」を判定", usageOk) {
-                    context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
-                }
-            }
-            item { PermissionRow("通知", "定期実行の結果・通勤の案内など、裏で新しいことがあったときに知らせる", notifOk) { perm.launch(Manifest.permission.POST_NOTIFICATIONS) } }
-            item {
-                PermissionRow(
-                    "常駐のアイコンを隠す",
-                    "任意。動き続けるための通知（Android の決まり）のアイコンを消します。オフにすると、通知のアイコンが出るのは裏で新しいことがあったときだけになります（ポケットセクレタリーはそのまま動き、終了はこの画面から）",
-                    residentHidden,
-                    action = "設定を開く",
-                ) {
-                    runCatching { context.startActivity(io.github.sylphs74.pocketsecretary.overlay.MascotService.residentSettingsIntent(context)) }
-                }
-            }
-            item { PermissionRow("マイク", "音声で話しかける", micOk) { perm.launch(Manifest.permission.RECORD_AUDIO) } }
-            item {
-                PermissionRow("通知へのアクセス", "届いた通知をポケットセクレタリーが要約して報告", notifyOk) {
-                    context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                }
-            }
-
-            item {
-                PermissionRow("ユーザー補助（入力欄の上に立つ）", "任意。キーボードが出たとき、入力欄の位置だけを調べて入力フォームの上にぴったり立つ（文字や画面の内容は読みません）", locatorOk) {
-                    context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                }
+                val missing = listOf(overlayOk || !s.displayMode.overlay, usageOk, notifOk, micOk, notifyOk).count { !it }
+                NavRow(
+                    "権限",
+                    when {
+                        !overlayOk && s.displayMode.overlay -> "「他のアプリの上に重ねて表示」を許可してください（常駐に必要）"
+                        missing == 0 -> "必要な権限はすべて許可済み"
+                        else -> "$missing 件が未許可（使う機能だけ許可すれば大丈夫です）"
+                    },
+                ) { onNavigate("permissions") }
             }
 
             item { SectionHeader("設定") }
@@ -213,6 +181,7 @@ fun HomeScreen(vm: SettingsViewModel, onNavigate: (String) -> Unit) {
             }
             item { NavRow("ポケットセクレタリー", "画像の登録・名前と性格・AI の接続先・使う機能") { onNavigate("mascots") } }
             item { NavRow("API キーと共通設定", "各社の API キー・既定のモデル・画像生成") { onNavigate("ai") } }
+            item { NavRow("AI の使用量", "機能ごと・モデルごとのトークンの数（グラフ）") { onNavigate("usage") } }
             item { NavRow("AI 接続コネクター", "AI の接続先の一覧・定義ファイルの取り込み（仕様に沿って独自の接続先を追加できる）") { onNavigate("ai-connectors") } }
             item { NavRow("音声", "入力: ${s.sttEngine.label} ／ 応答: ${s.replyMode.label}") { onNavigate("voice") } }
             item {
@@ -247,17 +216,3 @@ fun HomeScreen(vm: SettingsViewModel, onNavigate: (String) -> Unit) {
     }
 }
 
-@Composable
-private fun PermissionRow(title: String, desc: String, ok: Boolean, action: String = "許可する", onGrant: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(
-            if (ok) Icons.Filled.CheckCircle else Icons.Filled.ErrorOutline, null,
-            tint = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-        )
-        Column(Modifier.weight(1f).padding(start = 12.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        if (!ok) TextButton(onClick = onGrant) { Text(action) }
-    }
-}

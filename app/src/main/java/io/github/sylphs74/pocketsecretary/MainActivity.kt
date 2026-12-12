@@ -69,6 +69,8 @@ class MainActivity : ComponentActivity() {
                         MascotEditorScreen(vm, entry.arguments?.getString("id").orEmpty(), onBack = back, onConnectors = { nav.navigate("ai-connectors") })
                     }
                     composable("ai") { AiSettingsScreen(vm, onBack = back) }
+                    composable("usage") { io.github.sylphs74.pocketsecretary.ui.UsageScreen(onBack = back) }
+                    composable("permissions") { io.github.sylphs74.pocketsecretary.ui.PermissionsScreen(onBack = back) }
                     composable("voice") { VoiceSettingsScreen(vm, onBack = back) }
                     composable("display") {
                         DisplayScreen(vm, onWorkApps = { nav.navigate("workapps") }, onGameApps = { nav.navigate("gameapps") }, onBack = back)
