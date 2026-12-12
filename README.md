@@ -151,5 +151,3 @@ JDK 17 と Android SDK（platform 36）が必要です。`main` への push で 
 - Gradle Wrapper（`gradlew`・`gradle/wrapper/`）：Apache License 2.0
 - ビルド時に取り込むライブラリ（AndroidX・Jetpack Compose・OkHttp・Filament など）：それぞれのライセンス
 - 利用者が取り込む画像・3D モデル・AI の出力：それぞれの作者・提供元の条件
-
-なお、以前 GPL-3.0 で公開していた版を受け取った人は、その版を GPL-3.0 の条件で使い続けることもできます。
