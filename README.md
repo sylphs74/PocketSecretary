@@ -15,6 +15,21 @@
 
 > 開発中のソフトウェアです。動作や画面は予告なく変わることがあります。
 
+<details>
+<summary><b>English summary</b></summary>
+
+PocketSecretary is an Android app (Android 12+) that turns any character image — or a VRM/GLB 3D model — into an AI secretary that lives on your screen. It floats over other apps and your home screen, walks along screen edges and window tops, reacts to taps, and opens a chat on double tap.
+
+- **Bring your own AI**: OpenAI, Claude, Gemini, Perplexity, or any OpenAI-compatible API (OpenRouter, Ollama, etc.). You use your own API keys, so you only pay for what you use, and the in-app usage screen shows token counts by feature and model.
+- **Character creation**: generates a full-body image and poses (idle, sleeping, looking at a phone, working, …) with OpenAI (GPT Image) or Gemini. It can also render a VRM/GLB model, or use CC0 images found via Openverse.
+- **Secretary tasks**: device actions (alarms, timers, apps, maps, calendar), notification summaries, scheduled AI questions and reminders, Gmail/Google Calendar and Office 365 integration (read and draft only, no sending or deleting), commute guidance near your stations, and browser automation that always asks before purchases, bookings, or sending.
+- **Privacy**: conversation history and usage records stay on the device. Passwords are stored encrypted and never shown to the AI. Card details are never entered. See [docs/PRIVACY.md](docs/PRIVACY.md).
+- **Permissions**: overlay (required to stay on screen), plus optional ones you can grant only for the features you use (usage access, notifications, notification access, microphone, location, accessibility).
+
+The UI and documentation are in Japanese. The source code is released into the public domain under [CC0 1.0](LICENSE).
+
+</details>
+
 ## 目次
 
 - [できること](#できること)
