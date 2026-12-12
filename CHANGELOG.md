@@ -1,5 +1,15 @@
 # 変更履歴
 
+## 2.1.0（未リリース）
+
+### 動き
+
+- ひとりのとき、線の上をうろちょろ歩く（手足を動かし、1 歩ごとに弾む）
+- 体操をする（腕の上げ下げ・屈伸・体を横に倒す・その場で跳ぶ）
+- 下の線で寝転がる（寝転がるポーズを追加。使っているキャラクターには自動で作る）
+- キーボードを開くと、入力フォームに飛び乗ったあと近い方の端まで歩き、フォームの上に座る
+- 壁を登るとき、ときどき上まで登り切って上の線に座り、しばらくすると飛び降りる
+
 ## 2.0.0（2026-12-12）
 
 最初の公開版です。
@@ -8,8 +18,8 @@
 
 - 「ユーザー IF ↔ キャラクター制御 ↔ 接続アダプター ↔ AI Provider」の 4 層構成
 - AI の接続先と使う機能をキャラクターごとに設定。別の AI への自動切り替えはしない
-- AI の接続先を JSON の定義ファイルで追加できる **AI 接続コネクター**（[仕様](docs/AI_CONNECTOR_SPEC.md)）。標準の OpenAI・Claude・Gemini・Perplexity・OpenAI 互換も同じ形式
-- 外部サービス連携の仕様（[仕様](docs/CONNECTOR_SPEC.md)）と MCP サーバーの追加
+- AI の接続先を JSON の定義ファイルで追加できる **AI 接続コネクター**（[仕様](https://github.com/sylphs74/PocketSecretary/blob/main/docs/AI_CONNECTOR_SPEC.md)）。標準の OpenAI・Claude・Gemini・Perplexity・OpenAI 互換も同じ形式
+- 外部サービス連携の仕様（[仕様](https://github.com/sylphs74/PocketSecretary/blob/main/docs/CONNECTOR_SPEC.md)）と MCP サーバーの追加
 
 ### 主な機能
 

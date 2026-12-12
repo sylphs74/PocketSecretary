@@ -19,6 +19,8 @@ enum class Trigger {
     NEW_YEAR, NEW_YEARS_EVE, CHRISTMAS_EVE, CHRISTMAS, VALENTINE, WHITE_DAY, TANABATA, HALLOWEEN, SETSUBUN, FRIDAY_EVENING,
     // ひとりでいるとき（夜はあくびが多め）
     IDLE, IDLE_LATE,
+    // ひとりでいるとき：体操する・下の線で寝転がる
+    EXERCISE, LOUNGE,
 }
 
 /**
@@ -98,6 +100,14 @@ enum class Reaction(
     WALL_JUMP(setOf(Trigger.WALL_JUMP), Pose.HAPPY, Motion.HAPPY, 900, listOf("えいっ！", "とうっ！", "それっ！"), 0.6f),
 
     // ---- ひとりでいるとき ----
+    EXERCISE(
+        setOf(Trigger.EXERCISE), Pose.IDLE, Motion.EXERCISE, 8_000,
+        listOf("体操の時間です！", "いっち、にー、さん、しっ", "のびのび〜", "体をほぐしましょう"), 0.7f, cooldownMs = 8 * 60_000,
+    ),
+    LOUNGE(
+        setOf(Trigger.LOUNGE), Pose.LIE, Motion.CALM, 25_000,
+        listOf("ちょっと横になりますね", "ごろーん", "床がひんやりして気持ちいいです"), 0.5f, cooldownMs = 10 * 60_000,
+    ),
     YAWN(setOf(Trigger.IDLE, Trigger.IDLE_LATE), Pose.SLEEP, Motion.SLEEPY, 2_500, listOf("ふぁ〜あ…", "ちょっと眠いです"), 0.6f, weight = 10),
     STRETCH(setOf(Trigger.IDLE), Pose.HAPPY, Motion.HAPPY, 2_500, listOf("んーっ…", "のびのび〜"), 0.4f),
     WAVE_IDLE(setOf(Trigger.IDLE), Pose.WAVE, Motion.WAVE, 2_500, listOf("（ふりふり）", "ここにいますよ〜"), 0.3f),

@@ -179,6 +179,15 @@ class MascotView(context: Context, private val listener: Listener) : View(contex
         wake()
     }
 
+    /** 歩いている向き（-1：左へ、1：右へ、0：止まっている）。 */
+    private var walking = 0
+
+    fun setWalking(dir: Int) {
+        if (dir == walking) return
+        walking = dir
+        wake()
+    }
+
     private var climbing = 0
     private var climbStep = 0
     private var climbU = 0f
@@ -427,6 +436,11 @@ class MascotView(context: Context, private val listener: Listener) : View(contex
             if (climbing > 0) ty += areaH * stretch
             rot += side * 3f * ph.reach * (1f - ph.pull)
         }
+        // 歩いている：1 歩ごとに小さく弾み、進む向きへ少し傾く
+        if (walking != 0) {
+            ty -= abs(sin(t / 280f * PI.toFloat())) * areaH * 0.022f
+            rot += walking * 2f
+        }
         // 地面で弾む（0.75 秒で 2 回。着いた瞬間はつぶれる）
         val bt = (now - bounceStart) / 750f
         val bouncing = bounceStart > 0 && bt in 0f..1f
@@ -462,6 +476,8 @@ class MascotView(context: Context, private val listener: Listener) : View(contex
                 Pose.CLING -> { rot += 3.5f * sin(t / 2600f * 2f * PI.toFloat()); ty += abs(sin(t / 1300f * PI.toFloat())) * areaH * 0.008f }
                 // 座っている：足をぶらぶらさせる代わりに、体を小さく前後に揺らす
                 Pose.SIT -> { rot += 2.5f * sin(t / 1800f * 2f * PI.toFloat()); sy *= 1f + 0.012f * sin(t / 900f * 2f * PI.toFloat()) }
+                // 寝転がっている：ゆっくり呼吸する
+                Pose.LIE -> { sy *= 1f + 0.015f * sin(t / 3200f * 2f * PI.toFloat()) }
                 else -> Unit
             }
         }
@@ -502,7 +518,7 @@ class MascotView(context: Context, private val listener: Listener) : View(contex
         removeCallbacks(tick)
         if (isShown) {
             val idle = now - lastActivity
-            val transient = fade < 1f || k < 1f || floating || landing || bouncing || climbing != 0 || airV != 0f || (jumpStart > 0 && jt in 0f..1f)
+            val transient = fade < 1f || k < 1f || floating || landing || bouncing || climbing != 0 || walking != 0 || airV != 0f || (jumpStart > 0 && jt in 0f..1f)
             val delay = when {
                 transient -> 16L
                 // 待機中も止めずに動かし続ける（触られていない間はコマ数を落として電池を節約）
@@ -568,9 +584,19 @@ class MascotView(context: Context, private val listener: Listener) : View(contex
             Motion.SURPRISED -> { sy = 1.04f; sx = 0.98f; ty = -areaH * 0.02f }
             Motion.DIZZY -> { rot = 9f * wave(900f); tx = wave(1800f) * w * 0.03f }
             Motion.WAVE -> { rot = 4f * wave(700f) }
+            // 体操：2 秒ごとに「腕を上げ下げ → 屈伸 → 体を横に倒す → その場で跳ぶ」を繰り返す
+            Motion.EXERCISE -> when (exercisePhase(t)) {
+                0 -> { sy = 1f + 0.02f * abs(wave(1000f)) }
+                1 -> { val d = abs(wave(1000f)); ty = areaH * 0.05f * d; sy = 1f - 0.05f * d; sx = 1f + 0.02f * d }
+                2 -> { rot = 7f * wave(2000f) }
+                else -> { ty = -abs(wave(500f)) * areaH * 0.06f }
+            }
         }
         out[0] = sx; out[1] = sy; out[2] = tx; out[3] = ty; out[4] = rot
     }
+
+    /** 体操のいまの動き（0：腕の上げ下げ／1：屈伸／2：体を横に倒す／3：跳ぶ）。 */
+    private fun exercisePhase(t: Float): Int = ((t / 2000f).toInt() % 4)
 
     private fun limbAngles(r: LimbRig, t: Float, air: Float, m: Motion, a: LimbAngles) {
         a.clear()
@@ -623,6 +649,23 @@ class MascotView(context: Context, private val listener: Listener) : View(contex
                 }
                 a.head = 3f * w(1240f)
             }
+            Motion.EXERCISE -> when (exercisePhase(t)) {
+                // 両腕を大きく横に上げ下げ
+                0 -> { val k = 25f * kotlin.math.abs(w(1000f)); a.lShoulder = k; a.rShoulder = -k; a.lElbow = 8f * kotlin.math.abs(w(1000f)); a.rElbow = -a.lElbow }
+                // 屈伸：膝を開いて曲げ、腕を前でそろえる
+                1 -> { val d = kotlin.math.abs(w(1000f)); a.lKnee = 20f * d; a.rKnee = -20f * d; a.lHip = 8f * d; a.rHip = -8f * d; a.lElbow = -10f * d; a.rElbow = 10f * d }
+                // 体を横に倒す：倒す側と反対の腕を上げる
+                2 -> { val s = w(2000f); a.lShoulder = 22f * maxOf(0f, -s); a.rShoulder = -22f * maxOf(0f, s); a.head = 6f * s }
+                // その場で跳ぶ：腕と脚を開いて閉じる
+                else -> { val o = kotlin.math.abs(w(500f)); a.lShoulder = 20f * o; a.rShoulder = -20f * o; a.lHip = 10f * o; a.rHip = -10f * o }
+            }
+        }
+        // 歩いている：脚を交互に出し、腕を小さく振る
+        if (walking != 0) {
+            val s = w(560f)
+            a.lHip += 7f * s; a.rHip += 7f * s
+            a.lKnee += 14f * maxOf(0f, s); a.rKnee -= 14f * maxOf(0f, -s)
+            a.lShoulder += 6f * w(560f, 0.5f); a.rShoulder += 6f * w(560f, 0.5f)
         }
         // 壁の登り降り：左右の手足を交互に伸ばす
         if (climbing != 0) {
@@ -671,6 +714,8 @@ class MascotView(context: Context, private val listener: Listener) : View(contex
             }
             // スマホを読みながら小さくうなずく
             Pose.PHONE -> { a.head += 2f * w(3000f); a.lElbow += 1.5f * w(3000f); a.rElbow -= 1.5f * w(3000f) }
+            // 寝転がっている：上げた足をぶらぶら、頭を小さく揺らす
+            Pose.LIE -> { a.lKnee += 8f * w(1500f); a.rKnee += 8f * w(1500f, 0.5f); a.head += 2f * w(3000f) }
             Pose.IDLE -> {
                 // ときどき体重を左右に移す
                 a.lHip += 1.5f * w(7000f); a.rHip += 1.5f * w(7000f)
@@ -768,6 +813,7 @@ class MascotView(context: Context, private val listener: Listener) : View(contex
             }
             Motion.WAVE -> Unit
             Motion.CALM -> Unit
+            Motion.EXERCISE -> Unit
         }
     }
 }

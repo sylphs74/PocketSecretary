@@ -161,8 +161,12 @@ class MascotService : LifecycleService() {
     /** 最後に前面にあったアプリ（ホーム画面は "home"）。上の縁に乗っているときに替わったら、足場が消えたので落ちる。 */
     private var lastForeground = ""
     private var moveAnim: ValueAnimator? = null
-    /** 壁につかまったまま放っておかれたときの動き（登る・降りる・飛び降りる）。 */
+    /** 壁につかまったまま放っておかれたときの動き（登る・降りる・飛び降りる）。上の線に座っているときの動きにも使う。 */
     private var wallJob: Job? = null
+    /** 線の上をうろちょろ歩く・キーボードの端へ歩く動き。 */
+    private var walkJob: Job? = null
+    /** キーボードが出ている間、入力フォームの上に座っている。 */
+    private var inputSit = false
 
     // キーボード（IME）の上端（0 = 出ていない）。透明な検知用ウィンドウで受け取る
     private var imeProbe: View? = null
@@ -563,10 +567,18 @@ class MascotService : LifecycleService() {
 
         // ひとりのときの小さな動き（のび・手を振る・あくび・きょろきょろ）は 40〜120 秒ごと
         if (nextIdleAt == 0L) nextIdleAt = now + (40..120).random() * 1_000L
-        if (now >= nextIdleAt && !busy && reaction == null && mood.pose == Pose.IDLE) {
+        if (now >= nextIdleAt && !busy && reaction == null && mood.pose == Pose.IDLE && walkJob?.isActive != true) {
             nextIdleAt = now + (40..120).random() * 1_000L
             val late = hour() >= 22 || hour() < 6
-            react(if (late && Math.random() < 0.6) Trigger.IDLE_LATE else Trigger.IDLE)
+            // 下の線・ウィンドウの上に立っているときは、うろちょろ歩く・体操する・（下の線なら）寝転がることもある
+            val standing = (perch == Perch.BOTTOM || perch == Perch.LEDGE) && imeTop <= 0 && !dragging && !settling && !airborne
+            val roll = Math.random()
+            when {
+                standing && roll < 0.35 -> wander()
+                standing && !late && roll < 0.47 -> react(Trigger.EXERCISE)
+                standing && perch == Perch.BOTTOM && roll < 0.6 -> react(Trigger.LOUNGE)
+                else -> react(if (late && Math.random() < 0.6) Trigger.IDLE_LATE else Trigger.IDLE)
+            }
         }
     }
 
@@ -736,10 +748,19 @@ class MascotService : LifecycleService() {
             imeDebounce?.cancel()
             pendingImeLine = 0
             if (next == imeTop) return
+            val wasOpen = imeTop > 0
             imeTop = next
+            if (next <= 0) {
+                // キーボードを閉じた：座るのをやめて、元の線へ降りる
+                inputSit = false
+                walkJob?.cancel()
+                mascotView?.setWalking(0)
+            }
             trigger.trySend(Unit)
             // 下の線に立っているときは、キーボードの上に飛び乗る / 閉じたら元の線へ落ちる
             if (!dragging) mascotParams?.let { placeOnLine(it, animate = true) }
+            // キーボードを開いた：入力フォームの端（近い方の壁際）まで歩いて、そこに座る
+            if (next > 0 && !wasOpen) sitOnInputLater()
             return
         }
         val near = dp(12)
@@ -835,7 +856,9 @@ class MascotService : LifecycleService() {
     private fun perchPose(m: Mascot?): Pose? = when (perch) {
         Perch.TOP -> Pose.SIT.takeIf { m?.hasPose(it) == true }
         Perch.LEFT, Perch.RIGHT -> Pose.CLING.takeIf { m?.hasPose(it) == true }
-        Perch.BOTTOM, Perch.LEDGE -> null
+        // キーボードが出ている間は、入力フォームの上に座る
+        Perch.BOTTOM -> Pose.SIT.takeIf { inputSit && imeTop > 0 && m?.hasPose(it) == true }
+        Perch.LEDGE -> null
     }
 
     /** いまの乗り場所に合わせて置く（座る・壁につかまる姿勢の画像が無いときは下の線に立つ）。 */
@@ -854,13 +877,15 @@ class MascotService : LifecycleService() {
             perchPose(m) == null -> Perch.BOTTOM
             else -> perch
         }
+        // 入力フォームの上に座っている（腰をフォームの上端に）
+        val sitOnInput = effective == Perch.BOTTOM && perchPose(m) == Pose.SIT
         val minX = (if (ledgeNow != null && effective == Perch.LEDGE) ledgeNow.left - content.left else -content.left).toInt()
         val maxX = (if (ledgeNow != null && effective == Perch.LEDGE) ledgeNow.right - content.right else sw - content.right).toInt()
         var tx = p.x.coerceIn(minX, maxX.coerceAtLeast(minX))
         var ty = p.y
         when (effective) {
             // 足元をナビゲーションバーの上の線に
-            Perch.BOTTOM -> ty = bottomLine - p.height
+            Perch.BOTTOM -> ty = if (sitOnInput) (bottomLine - (content.top + content.height() * 0.62f)).toInt() else bottomLine - p.height
             // 足元をウィンドウの上端に
             Perch.LEDGE -> ty = (ledgeNow?.top ?: bottomLine) - p.height
             // 腰（画像の 6 割ほどの高さ）をステータスバーの下の線に
@@ -942,6 +967,96 @@ class MascotService : LifecycleService() {
         }
     }
 
+    // ---- 線の上を歩く ----
+
+    /** いまの線の上で動ける左右の範囲（ウィンドウの x）。 */
+    private fun walkRange(p: WindowManager.LayoutParams): Pair<Int, Int> {
+        val view = mascotView ?: return p.x to p.x
+        val (sw, _) = screen()
+        val content = view.contentRect(p.width, p.height)
+        val ledgeNow = ledge?.takeIf { perch == Perch.LEDGE }
+        val minX = (if (ledgeNow != null) ledgeNow.left - content.left else -content.left).toInt()
+        val maxX = (if (ledgeNow != null) ledgeNow.right - content.right else sw - content.right).toInt()
+        return minX to maxX.coerceAtLeast(minX)
+    }
+
+    /** targetX まで歩く（手足を動かしながら。遠いときは少し速く）。触られたら止まる。 */
+    private suspend fun walkTo(p: WindowManager.LayoutParams, targetX: Int) {
+        val v = mascotView ?: return
+        val from = p.x
+        if (kotlin.math.abs(targetX - from) < dp(8)) return
+        val dist = kotlin.math.abs(targetX - from).toFloat()
+        val ms = (dist / dp(80) * 1000).toLong().coerceIn(500L, 3_500L)
+        v.setWalking(if (targetX > from) 1 else -1)
+        val anim = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = ms
+            interpolator = android.view.animation.LinearInterpolator()
+            addUpdateListener { a ->
+                p.x = from + ((targetX - from) * (a.animatedValue as Float)).toInt()
+                mascotView?.let { runCatching { wm.updateViewLayout(it, p) } }
+                moveBubble()
+            }
+        }
+        moveAnim?.cancel()
+        moveAnim = anim
+        try {
+            kotlinx.coroutines.suspendCancellableCoroutine<Unit> { cont ->
+                anim.addListener(object : AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: Animator) {
+                        if (cont.isActive) cont.resumeWith(Result.success(Unit))
+                    }
+                })
+                cont.invokeOnCancellation { anim.cancel() }
+                anim.start()
+            }
+        } finally {
+            mascotView?.setWalking(0)
+            prefs.edit().putInt("x", p.x).putInt("y", p.y).apply()
+        }
+    }
+
+    /** ひとりのとき、線の上をうろちょろ歩く（1〜3 回、少し止まりながら）。 */
+    private fun wander() {
+        walkJob?.cancel()
+        walkJob = lifecycleScope.launch {
+            repeat((1..3).random()) { i ->
+                val p = mascotParams ?: return@launch
+                if (dragging || reaction != null || MascotBus.chatVisible.value || imeTop > 0) return@launch
+                val (minX, maxX) = walkRange(p)
+                if (maxX - minX < dp(80)) return@launch
+                // 今いる所から 60dp 以上離れた所へ（端に寄りすぎない）
+                val margin = ((maxX - minX) * 0.08f).toInt()
+                var target = p.x
+                repeat(6) { if (kotlin.math.abs(target - p.x) < dp(60)) target = (minX + margin..maxX - margin).random() }
+                walkTo(p, target)
+                if (i < 2) delay((600..2_000).random().toLong())
+            }
+        }
+    }
+
+    /** キーボードを開いたら、飛び乗ったあとで入力フォームの近い方の端まで歩き、そこに座る。 */
+    private fun sitOnInputLater() {
+        walkJob?.cancel()
+        walkJob = lifecycleScope.launch {
+            // キーボードの上に飛び乗る動きが終わるのを待つ
+            delay(900)
+            while (settling || moveAnim?.isRunning == true) delay(100)
+            val p = mascotParams ?: return@launch
+            if (imeTop <= 0 || perch != Perch.BOTTOM || dragging) return@launch
+            if (c.mascots.active(settings.activeMascotId)?.hasPose(Pose.SIT) != true) return@launch
+            if (reaction?.pose == Pose.LIE) clearReaction()
+            val (minX, maxX) = walkRange(p)
+            // 入力欄の真ん中をふさがないよう、近い方の端へ（端から少しだけ内側）
+            val inset = dp(4).toInt()
+            val target = if (p.x - minX < maxX - p.x) minX + inset else maxX - inset
+            walkTo(p, target)
+            if (imeTop <= 0 || dragging) return@launch
+            inputSit = true
+            updateImage()
+            mascotParams?.let { placeOnLine(it, animate = true, gentle = true) }
+        }
+    }
+
     // ---- 壁での動き ----
 
     /**
@@ -951,6 +1066,7 @@ class MascotService : LifecycleService() {
      */
     private fun scheduleWallActions() {
         wallJob?.cancel()
+        if (perch == Perch.TOP) { scheduleTopActions(); return }
         if (perch != Perch.LEFT && perch != Perch.RIGHT) return
         wallJob = lifecycleScope.launch {
             var climbedUp = false
@@ -966,8 +1082,14 @@ class MascotService : LifecycleService() {
                 when {
                     // 登る（まだ登っていなくて、上に余裕があるとき）
                     !climbedUp && roomUp > dp(140) && Math.random() < 0.45 -> {
-                        val target = (p.y - roomUp * (0.3f + 0.4f * Math.random().toFloat())).toInt().coerceAtLeast(topLine)
+                        // ときどき上まで登り切って、上の線に座る
+                        val toTop = Math.random() < 0.4 && c.mascots.active(settings.activeMascotId)?.hasPose(Pose.SIT) == true
+                        val target = if (toTop) topLine else (p.y - roomUp * (0.3f + 0.4f * Math.random().toFloat())).toInt().coerceAtLeast(topLine)
                         climb(p, target)
+                        if (toTop) {
+                            climbOntoTop(p)
+                            return@launch
+                        }
                         climbedUp = true
                         if (Math.random() < 0.5) react(Trigger.CLIMB_TOP)
                     }
@@ -986,6 +1108,42 @@ class MascotService : LifecycleService() {
                         return@launch
                     }
                 }
+            }
+        }
+    }
+
+    /** 壁を登り切ったら、上の線（ステータスバーの下）に腰掛ける。壁から少し内側に寄って座る。 */
+    private suspend fun climbOntoTop(p: WindowManager.LayoutParams) {
+        val fromLeft = perch == Perch.LEFT
+        val content = mascotView?.contentRect(p.width, p.height) ?: return
+        perch = Perch.TOP
+        p.x += ((if (fromLeft) 1 else -1) * content.width() * 0.35f).toInt()
+        prefs.edit().putString("perch", perch.name).putInt("x", p.x).apply()
+        updateImage()
+        placeOnLine(p, animate = true)
+        delay(300)
+        if (Math.random() < 0.6) react(Trigger.CLIMB_TOP)
+        scheduleTopActions()
+    }
+
+    /** 上の線に座ったまま放っておかれたら、しばらくして飛び降りる（下の線へふわっと落ちる）。 */
+    private fun scheduleTopActions() {
+        wallJob?.cancel()
+        wallJob = lifecycleScope.launch {
+            while (perch == Perch.TOP) {
+                delay((25..70).random() * 1000L)
+                val v = mascotView ?: return@launch
+                val p = mascotParams ?: return@launch
+                if (perch != Perch.TOP) return@launch
+                if (dragging || reaction != null || MascotBus.chatVisible.value || v.visibility != View.VISIBLE) continue
+                if (Math.random() < 0.5) react(Trigger.WALL_JUMP)
+                delay(400)
+                perch = Perch.BOTTOM
+                prefs.edit().putString("perch", perch.name).apply()
+                settling = true
+                updateImage()
+                placeOnLine(p, animate = true)
+                return@launch
             }
         }
     }
@@ -1297,7 +1455,10 @@ class MascotService : LifecycleService() {
                 dragging = true
                 settling = false
                 wallJob?.cancel()
+                walkJob?.cancel()
+                inputSit = false
                 mascotView?.setClimbing(0)
+                mascotView?.setWalking(0)
                 moveAnim?.cancel()
                 dragStartX = p.x
                 dragStartY = p.y

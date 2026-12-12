@@ -21,6 +21,11 @@ enum class Pose(val key: String, val label: String, val defaultPrompt: String) {
     // 状態
     IDLE("idle", "待機", "standing in a relaxed neutral pose, smiling softly at the viewer"),
     SLEEP("sleep", "寝る", "sleeping peacefully: sitting or curled up with eyes closed, relaxed, hugging a small pillow"),
+    LIE(
+        "lie", "寝転がる",
+        "lying on the stomach on an invisible floor, seen from the front at eye level: propped up on both elbows with the chin resting in the hands, " +
+            "lower legs raised and gently crossed behind, a relaxed happy smile. The whole body fits low in the picture. Do not draw the floor or a shadow",
+    ),
     PHONE("phone", "スマホを見る", "looking down at a smartphone held in both hands, relaxed and curious"),
     WORK("work", "仕事", "working hard: typing on a small laptop with a focused, determined expression"),
 

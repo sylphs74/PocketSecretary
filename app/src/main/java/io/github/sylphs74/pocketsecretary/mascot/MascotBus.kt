@@ -4,7 +4,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /** ポケットセクレタリーの動き方。 */
-enum class Motion { CALM, SLEEPY, BUSY, HOT, TALK, HAPPY, ANNOYED, SHY, SURPRISED, DIZZY, WAVE }
+enum class Motion { CALM, SLEEPY, BUSY, HOT, TALK, HAPPY, ANNOYED, SHY, SURPRISED, DIZZY, WAVE, EXERCISE }
 
 /** 端末の状態から決めたポケットセクレタリーの様子。 */
 data class Mood(
