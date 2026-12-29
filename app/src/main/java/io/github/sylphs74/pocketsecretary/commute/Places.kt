@@ -38,6 +38,17 @@ object Places {
         return Place(area.ifBlank { "現在地" }, area, s.lat, s.lon)
     }
 
+    /** いまいる場所の住所（番地まで）と正確な位置。住所が分からないときは地域名か空。 */
+    suspend fun currentExact(context: Context): Pair<String, Station> {
+        val s = CommuteGeofence.current(context, "")
+        val a = withContext(Dispatchers.IO) {
+            @Suppress("DEPRECATION")
+            runCatching { Geocoder(context, Locale.JAPAN).getFromLocation(s.lat, s.lon, 1) }.getOrNull()?.firstOrNull()
+        }
+        val line = a?.getAddressLine(0)?.removePrefix("日本、")?.replace(Regex("^〒\\d{3}-\\d{4}\\s*"), "")?.trim().orEmpty()
+        return line.ifBlank { a?.let { area(it) }.orEmpty() } to s
+    }
+
     /** 地域名（都道府県・市区町村・町名まで。番地は含めない）。 */
     fun area(a: Address): String =
         listOfNotNull(a.adminArea, a.subAdminArea, a.locality, a.subLocality, a.thoroughfare)

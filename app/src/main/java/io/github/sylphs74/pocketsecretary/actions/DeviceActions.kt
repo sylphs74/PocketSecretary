@@ -51,6 +51,8 @@ object DeviceActions {
         - flashlight {on}: ライトを点ける / 消す（true / false）
         - share_text {text}: 共有メニューで文章を送る先を選ばせる
         - open_settings {page}: 設定画面を開く（wifi / bluetooth / display / sound / battery / location / apps / notifications）
+        - current_location {}: 端末の現在地（地域名と大まかな緯度経度）を調べる。「近くの」「ここから」「いまいる所の天気」など、
+          答えに現在地が必要なときだけ使う。結果が届いてから答える（推測で現在地を決めない）
         - browser {task}: アプリ内ブラウザを開き、Web サイトでの作業（予約や購入の手続き・サイトでの手続きなど）を代わりに行う。調べものには使わない。
           task には具体的な依頼を書く。購入・予約などの確定前にはユーザーに確認が入り、アカウントの新規作成はしない
         操作を書いたときは「開きますね」「セットしますね」のように伝え、実行済みと断言しないでください。

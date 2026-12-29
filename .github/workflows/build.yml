@@ -61,11 +61,14 @@ jobs:
           if [ -n "$KEYSTORE_B64" ]; then export SIGNING_KEYSTORE="$RUNNER_TEMP/release.jks"; fi
           ./gradlew --no-daemon assembleRelease
 
+      # APK はリリースにも付くので、Actions の成果物は短期間だけ残す（保存容量の上限に当たってもビルドは失敗にしない）
       - uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: pocketsecretary-release-apk
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
+          retention-days: 3
 
       # main / 手動実行のビルドは pre-release、v* タグは正式リリースとして公開
       - name: Publish GitHub Release

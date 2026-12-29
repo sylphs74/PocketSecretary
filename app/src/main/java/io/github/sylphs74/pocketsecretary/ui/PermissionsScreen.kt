@@ -53,6 +53,9 @@ fun PermissionsScreen(onBack: () -> Unit) {
     val residentHidden = remember(tick) { io.github.sylphs74.pocketsecretary.overlay.MascotService.residentHidden(context) }
     val micOk = remember(tick) { ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }
     val perm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { tick++ }
+    val locationOk = remember(tick) { ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED }
+    // 正確な位置は、おおよその位置と一緒に頼む必要がある（Android 12 以降）
+    val locationPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { tick++ }
 
     Scaffold(topBar = { BackTopBar("権限", onBack) }) { pad ->
         LazyColumn(Modifier.fillMaxSize().padding(pad)) {
@@ -86,6 +89,11 @@ fun PermissionsScreen(onBack: () -> Unit) {
                 }
             }
             item { PermissionRow("マイク", "音声で話しかける", micOk) { perm.launch(Manifest.permission.RECORD_AUDIO) } }
+            item {
+                PermissionRow("位置情報", "会話で「近くの」「ここから」など現在地が必要なときと、通勤の案内で使う（アプリを使っている間だけ）", locationOk) {
+                    locationPerm.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+                }
+            }
             item {
                 PermissionRow("通知へのアクセス", "届いた通知をポケットセクレタリーが要約して報告", notifyOk) {
                     context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))

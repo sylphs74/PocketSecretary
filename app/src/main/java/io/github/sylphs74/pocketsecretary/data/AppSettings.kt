@@ -83,6 +83,8 @@ data class AppSettings(
     /** 定期実行の既定の AI（空なら会話と同じ）とモデル（空ならその AI の既定。会話と同じ AI なら裏方のモデル）。個別の指定が優先。 */
     val scheduleProvider: String = "",
     val scheduleModel: String = "",
+    /** 会話で現在地を AI に渡すときの細かさ（false：町名まで・約 100m、true：番地まで・正確な緯度経度）。 */
+    val exactLocation: Boolean = false,
 
     // 画像生成
     val imageProvider: ImageProvider = ImageProvider.OPENAI,

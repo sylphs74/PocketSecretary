@@ -134,6 +134,7 @@ fun AiSettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
             }
 
             item { ScheduleDefaults(vm) }
+            item { LocationPrecisionSetting(vm) }
 
             item { SectionHeader("画像生成（ポケットセクレタリー作成）") }
             ImageProvider.entries.forEach { p ->
@@ -608,5 +609,31 @@ fun NotifyScreen(vm: SettingsViewModel, onBack: () -> Unit) {
                 )
             }
         }
+    }
+}
+
+/** 会話で現在地を AI に渡すときの細かさ。 */
+@Composable
+private fun LocationPrecisionSetting(vm: SettingsViewModel) {
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val st = settings ?: return
+    SectionHeader("会話で使う現在地")
+    Text(
+        "「近くの」「ここから」のように現在地が必要なとき、AI に渡す位置の細かさです。番地までにすると、細かい道案内に強くなる代わりに、いる場所がほぼ特定できる情報を AI に送ります。",
+        Modifier.padding(horizontal = 16.dp),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        androidx.compose.material3.FilterChip(
+            selected = !st.exactLocation,
+            onClick = { vm.update { it.copy(exactLocation = false) } },
+            label = { Text("町名まで（約 100m）") },
+        )
+        androidx.compose.material3.FilterChip(
+            selected = st.exactLocation,
+            onClick = { vm.update { it.copy(exactLocation = true) } },
+            label = { Text("番地まで（正確）") },
+        )
     }
 }

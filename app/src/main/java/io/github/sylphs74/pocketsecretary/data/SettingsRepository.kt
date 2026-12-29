@@ -29,6 +29,7 @@ class SettingsRepository(private val context: Context) {
         val sharedHistory = booleanPreferencesKey("shared_history")
         val scheduleProvider = stringPreferencesKey("schedule_provider")
         val scheduleModel = stringPreferencesKey("schedule_model")
+        val exactLocation = booleanPreferencesKey("exact_location")
         val imageProvider = stringPreferencesKey("image_provider")
         val openAiImageModel = stringPreferencesKey("openai_image_model")
         val geminiImageModel = stringPreferencesKey("gemini_image_model")
@@ -143,6 +144,7 @@ class SettingsRepository(private val context: Context) {
             sharedHistory = p[K.sharedHistory] ?: d.sharedHistory,
             scheduleProvider = p[K.scheduleProvider] ?: d.scheduleProvider,
             scheduleModel = p[K.scheduleModel] ?: d.scheduleModel,
+            exactLocation = p[K.exactLocation] ?: d.exactLocation,
             imageProvider = p.enum(K.imageProvider, d.imageProvider),
             openAiImageModel = p[K.openAiImageModel] ?: d.openAiImageModel,
             geminiImageModel = p[K.geminiImageModel] ?: d.geminiImageModel,
@@ -200,6 +202,7 @@ class SettingsRepository(private val context: Context) {
         p[K.sharedHistory] = s.sharedHistory
         p[K.scheduleProvider] = s.scheduleProvider
         p[K.scheduleModel] = s.scheduleModel
+        p[K.exactLocation] = s.exactLocation
         p[K.imageProvider] = s.imageProvider.name
         p[K.openAiImageModel] = s.openAiImageModel
         p[K.geminiImageModel] = s.geminiImageModel

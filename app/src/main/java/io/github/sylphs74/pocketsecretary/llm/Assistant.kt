@@ -309,7 +309,7 @@ class Assistant(
             val from = trip?.from.orEmpty()
             if (goal.isNotBlank() && from.isNotBlank()) app.container.scope.launch { app.container.commutePlanner.changeGoal(from, goal) }
         }
-        val actions = allActions.filter { it.optString("type") != "tool" && it.optString("type") != "commute_goal" }
+        val actions = allActions.filter { it.optString("type") !in setOf("tool", "commute_goal", "current_location") }
         post(ChatMessage("assistant", text.ifBlank { "（操作します）" }, reply.sources))
         MascotBus.bubble.tryEmit(text)
 
@@ -372,9 +372,11 @@ class Assistant(
             }
             val (text, actions) = DeviceActions.extract(reply.text)
             val tools = if (CharacterModule.CONNECTORS in modules) actions.filter { it.optString("type") == "tool" } else emptyList()
+            // 現在地が必要なとき（AI が頼んだときだけ、端末の位置を調べて渡す）
+            val locs = actions.filter { it.optString("type") == "current_location" }
             val webs = emptyList<org.json.JSONObject>()
             // 返答が空だったら、一度だけ「結果を文章で報告する」ように頼み直す（該当なしでも、無かったと伝えてもらう）
-            if (text.isBlank() && tools.isEmpty() && webs.isEmpty() && !retriedEmpty) {
+            if (text.isBlank() && tools.isEmpty() && webs.isEmpty() && locs.isEmpty() && !retriedEmpty) {
                 retriedEmpty = true
                 conv += Turn(
                     "user",
@@ -384,7 +386,7 @@ class Assistant(
                 )
                 continue
             }
-            if ((tools.isEmpty() && webs.isEmpty()) || round >= MAX_TOOL_ROUNDS) {
+            if ((tools.isEmpty() && webs.isEmpty() && locs.isEmpty()) || round >= MAX_TOOL_ROUNDS) {
                 if (text.isBlank() && !stateless) throw java.io.IOException("AI の返答が空でした（頼み直しても空でした）")
                 // Web で調べたときは、読んだページを出典として返答に付ける
                 return if (webSources.isEmpty()) reply else reply.copy(sources = (reply.sources + webSources).distinctBy { it.url }.take(8))
@@ -394,7 +396,8 @@ class Assistant(
             // Web の調べものはブラウザを表示せずに行い、結果は AI にだけ渡す（会話には要約だけが出る）
             if (webs.isNotEmpty()) MascotBus.bubble.tryEmit("調べています…")
             val webTexts = emptyList<String>()
-            val toolText = (results.map { it.text } + webTexts).joinToString("\n\n")
+            val locText = if (locs.isEmpty()) emptyList() else listOf(currentLocationText())
+            val toolText = (results.map { it.text } + webTexts + locText).joinToString("\n\n")
             onStep(ToolStep(text, results, toolText))
             conv += Turn("assistant", text.ifBlank { "（確認します）" })
             conv += Turn(
@@ -489,10 +492,31 @@ class Assistant(
                 work?.let { "勤務地は$it" + (c.work?.name?.let { s -> "（最寄り駅 ${s}駅）" } ?: "") },
             ).joinToString("、"))
             appendLine()
-            append("天気・雨雲・気温・地域のニュース・近くのお店など、場所によって答えが変わることを、場所を言わずに聞かれたら、")
+            append("天気・雨雲・気温・地域のニュースなど、場所によって答えが変わることを、場所を言わずに聞かれたら、")
             append(if (home != null && work != null) "自宅と勤務地の両方について" else "登録されている地域について")
             appendLine(if (ask) "答えたうえで、最後に「ほかの地域ですか？」のように確かめる。場所を言われたときはその場所について答える。" else "答える。")
+            if (ask) appendLine("「近くの」「ここから」「いまいる所」のように現在地を指すときは、自宅・勤務地ではなく current_location で現在地を調べてから答える。")
         }
+    }
+
+    /**
+     * 端末の現在地（AI が current_location を頼んだときだけ調べる）。設定に応じて、地域名と約 100m 単位に丸めた緯度経度、
+     * または番地までの住所と正確な緯度経度を返す。
+     * 位置情報の許可が無い・取れないときは、その理由を返す（AI がユーザーに伝える）。
+     */
+    private suspend fun currentLocationText(): String = runCatching {
+        MascotBus.bubble.tryEmit("現在地を確かめています…")
+        // 細かさは設定で選ぶ（初期値は町名まで・約 100m）
+        if (settings.current().exactLocation) {
+            val (addr, s) = kotlinx.coroutines.withTimeout(20_000) { io.github.sylphs74.pocketsecretary.commute.Places.currentExact(context) }
+            "現在地: ${addr.ifBlank { "（住所は不明）" }}（緯度 ${"%.5f".format(s.lat)}、経度 ${"%.5f".format(s.lon)}）"
+        } else {
+            val p = kotlinx.coroutines.withTimeout(20_000) { io.github.sylphs74.pocketsecretary.commute.Places.current(context) }
+            "現在地: ${p.area.ifBlank { "（地域名は不明）" }}（緯度 ${"%.3f".format(p.lat)}、経度 ${"%.3f".format(p.lon)}。番地までは分からない精度）"
+        }
+    }.getOrElse { e ->
+        if (e is kotlinx.coroutines.CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) throw e
+        "現在地を調べられませんでした（${e.message ?: "位置情報を取得できません"}）。位置情報の許可は「権限」の画面で行えます。"
     }
 
     /** いまの日時と端末の状態（毎回変わるので、会話では指示ではなく発言の先頭に付ける）。 */
